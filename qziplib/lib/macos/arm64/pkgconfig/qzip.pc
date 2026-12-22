@@ -1,0 +1,10 @@
+prefix=${pcfiledir}/../../../../
+exec_prefix=${prefix}
+libdir=${prefix}/lib/macos/arm64
+includedir=${prefix}/include
+Name: Qziplib
+Description: FASTQ compression C ABI and C++ SDK
+Version: 0.0.1
+Libs: -L${libdir} -lqzip
+Libs.private: -L${libdir}/qziplib -lqzip_vendor_z -lqzip_vendor_bz2 -lqzip_vendor_deflate -lqzip_vendor_sais -lm 
+Cflags: -I${includedir}
