@@ -1,0 +1,153 @@
+name: Build, test and release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: '1'
+
+jobs:
+  version:
+    name: Read release version
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Read version.h and check RELEASE.md before building
+        id: version
+        shell: bash
+        run: |
+          version=$(sed -n 's/^#define QCHUNK_VERSION_STRING "\([^"]*\)".*/\1/p' version.h)
+          if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?(\+[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]; then
+            echo "::error::Missing or invalid QCHUNK_VERSION_STRING in version.h"
+            exit 1
+          fi
+          python3 .github/scripts/package.py notes "v$version" >> "$GITHUB_STEP_SUMMARY"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: ${{ matrix.platform }} / ${{ matrix.arch }}
+    needs: version
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # Use the Qziplib runtime matrix. Each runner tests its own executable.
+        include:
+          - { platform: linux,   arch: amd64, runner: ubuntu-24.04 }
+          - { platform: linux,   arch: arm64, runner: ubuntu-24.04-arm }
+          - { platform: macos,   arch: amd64, runner: macos-15-intel }
+          - { platform: macos,   arch: arm64, runner: macos-15 }
+          - { platform: windows, arch: amd64, runner: windows-2022 }
+          - { platform: windows, arch: arm64, runner: windows-11-arm }
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Prepare toolchain and configure CMake
+        run: python .github/scripts/package.py configure ${{ matrix.platform }} ${{ matrix.arch }} build
+
+      - name: Build qchunk and the SDK test programs
+        run: cmake --build build --parallel 4
+
+      - name: Run all CTest suites
+        run: ctest --test-dir build --no-tests=error --output-on-failure --output-junit results.xml
+
+      - name: Collect failed test logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs-${{ matrix.platform }}-${{ matrix.arch }}
+          path: |
+            build/results.xml
+            build/Testing/Temporary/LastTest.log
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true
+
+      - name: Package with CPack
+        run: cpack --config build/CPackConfig.cmake -C Release -B build/packages
+
+      - name: Verify architecture, version and FASTQ round trip
+        run: >-
+          python .github/scripts/package.py verify ${{ matrix.platform }} ${{ matrix.arch }} build
+          --tag ${{ needs.version.outputs.tag }}
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: QzipChunk-${{ matrix.platform }}-${{ matrix.arch }}
+          path: build/packages/QzipChunk-${{ matrix.platform }}-${{ matrix.arch }}.*
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+          overwrite: true
+
+  release:
+    name: Publish QzipChunk ${{ needs.version.outputs.tag }}
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: qzipchunk-release-${{ needs.version.outputs.tag }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: QzipChunk-*-*
+          merge-multiple: true
+          path: dist
+
+      - name: Verify packages and prepare release notes
+        shell: bash
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          python3 .github/scripts/package.py assemble dist
+          {
+            python3 .github/scripts/package.py notes "$TAG"
+            printf '\nBuild commit: `%s`\n\n### SHA-256\n\n```text\n' "$GITHUB_SHA"
+            cat dist/SHA256SUMS
+            printf '```\n'
+          } > release-notes.md
+
+      - name: Publish all six archives in one GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          # --target only applies to new tags. Never attach a build to another commit.
+          refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq '.[].ref')
+          if grep -Fxq "refs/tags/$TAG" <<< "$refs"; then
+            commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha)
+            if [[ "$commit" != "$GITHUB_SHA" ]]; then
+              echo "::error::$TAG points to a different commit"
+              exit 1
+            fi
+          fi
+
+          prerelease=false
+          if [[ "${TAG%%+*}" == *-* ]]; then prerelease=true; fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "QzipChunk $TAG" --notes-file release-notes.md --prerelease="$prerelease" \
+            dist/QzipChunk-*.tar.gz dist/QzipChunk-*.zip
