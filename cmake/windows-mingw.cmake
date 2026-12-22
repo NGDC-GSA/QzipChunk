@@ -1,0 +1,10 @@
+# Use the same UCRT / winpthreads ABI as the installed Windows SDK.
+set(CMAKE_SYSTEM_NAME Windows)
+set(CMAKE_TRY_COMPILE_PLATFORM_VARIABLES QCHUNK_ARCH)
+set(QCHUNK_ARCH x86_64 CACHE STRING "Target CPU: x86_64 or aarch64")
+if(NOT QCHUNK_ARCH MATCHES "^(x86_64|aarch64)$")
+    message(FATAL_ERROR "Choose -DQCHUNK_ARCH=x86_64 or aarch64")
+endif()
+set(CMAKE_SYSTEM_PROCESSOR "${QCHUNK_ARCH}")
+set(CMAKE_C_COMPILER "${QCHUNK_ARCH}-w64-mingw32-clang")
+set(CMAKE_RC_COMPILER "${QCHUNK_ARCH}-w64-mingw32-windres")

@@ -1,0 +1,68 @@
+# QzipChunk uses only the installed public C API of the local SDK.
+cmake_minimum_required(VERSION 3.16)
+project(QzipChunk LANGUAGES C)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+set(CMAKE_C_STANDARD 99)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+
+# The unified SDK probes the compiler target. Never guess its CPU from the
+# build host or let a cross-compilation sysroot redirect this package lookup.
+set(Qziplib_DIR "${CMAKE_CURRENT_SOURCE_DIR}/qziplib/lib/cmake/Qziplib")
+find_package(Qziplib CONFIG REQUIRED NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+find_package(Threads REQUIRED)
+get_target_property(qzip_archive Qziplib::Static IMPORTED_LOCATION_RELEASE)
+get_filename_component(qzip_libdir "${qzip_archive}" DIRECTORY)
+get_filename_component(qzip_arch "${qzip_libdir}" NAME)
+get_filename_component(qzip_platform_dir "${qzip_libdir}" DIRECTORY)
+get_filename_component(qzip_platform "${qzip_platform_dir}" NAME)
+message(STATUS "QzipChunk target: ${CMAKE_SYSTEM_NAME}/${qzip_arch} using ${qzip_archive}")
+
+# Apply the same SDK and thread runtime to the CLI and test programs.
+add_library(qchunk_sdk INTERFACE)
+target_link_libraries(qchunk_sdk INTERFACE Qziplib::Static Threads::Threads)
+if(WIN32)
+    enable_language(RC)
+    target_compile_definitions(qchunk_sdk INTERFACE WIN32_LEAN_AND_MEAN _CRT_RAND_S)
+    target_link_libraries(qchunk_sdk INTERFACE winpthread)
+    target_link_options(qchunk_sdk INTERFACE -static)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_compile_definitions(qchunk_sdk INTERFACE _GNU_SOURCE)
+endif()
+
+add_library(qchunk_common OBJECT params.c chunk.c threadpool.c sha256.c)
+target_include_directories(qchunk_common PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(qchunk_common PUBLIC qchunk_sdk)
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(qchunk_common PUBLIC "$<$<COMPILE_LANGUAGE:C>:-Wall;-Wextra;-Wpedantic>")
+endif()
+
+set(QCHUNK_SOURCES qchunk.c output.c manifest.c encode.c merge.c)
+if(WIN32)
+    list(APPEND QCHUNK_SOURCES qchunk.rc)
+endif()
+add_executable(qchunk ${QCHUNK_SOURCES})
+target_link_libraries(qchunk PRIVATE qchunk_common)
+install(TARGETS qchunk RUNTIME DESTINATION bin)
+
+option(BUILD_TESTING "Build QzipChunk regression tests" OFF)
+include(CTest)
+if(BUILD_TESTING)
+    add_subdirectory(tests)
+endif()
+
+# Package the command, usage notes, optional verifier and dependency notices.
+install(FILES README.md DESTINATION .)
+install(FILES tools/verify_manifest.py DESTINATION tools)
+install(FILES threadpool.h DESTINATION licenses RENAME threadpool.txt)
+install(FILES qziplib/share/qziplib/LICENSE DESTINATION licenses RENAME Qziplib.txt)
+install(DIRECTORY qziplib/share/qziplib/licenses/ DESTINATION licenses)
+if(WIN32)
+    set(CPACK_GENERATOR ZIP)
+else()
+    set(CPACK_GENERATOR TGZ)
+endif()
+set(CPACK_PACKAGE_FILE_NAME "QzipChunk-${qzip_platform}-${qzip_arch}")
+include(CPack)

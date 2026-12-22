@@ -1,0 +1,2 @@
+/* Set the ANSI code page before the CRT constructs argv and opens files. */
+1 24 "qchunk.manifest"
