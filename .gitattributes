@@ -1,0 +1,3 @@
+# Preserve the installed SDK byte for byte, including its strict LF FASTQ fixtures.
+qziplib/** -text
+.github/** text eol=lf
