@@ -23,14 +23,15 @@ static void params_show_usage(int mode)
         fprintf(stderr,
             "\nUsage: qchunk encode [options]\n\n"
             "[Required]\n"
-            "    -i|--input       FILE    one plain or gzip-compressed FASTQ file\n"
-            "    -d|--dir         DIR     directory for numbered QZ files and manifest.json\n\n"
+            "    -i|--input   FILE    one plain or gzip-compressed FASTQ file\n"
+            "    -d|--dir     DIR     directory for numbered QZ files and manifest.json\n\n"
             "[Optional]\n"
-            "    -t|--thread      INT     compression workers, 1..%d, plus one reader [1]\n"
-            "    -b|--block-size  INT     decoded FASTQ size in MB (1 MiB), multiple of %d [%d]\n"
-            "    -h|--help                show this help\n\n"
-            "Examples: qchunk encode -i sample.fastq -d ./send -t 8 -b 128\n"
-            "          qchunk encode -i sample.fastq.gz -d ./send-gz -t 8 -b 128\n\n",
+            "    -c|--codec   STR     sequence codec, bit2 or bwt [bwt]\n"
+            "    -t|--thread  INT     compression workers, 1..%d, plus one reader [1]\n"
+            "    -b|--block   INT     decoded FASTQ size in MB (1 MiB), multiple of %d [%d]\n"
+            "    -h|--help            show this help\n\n"
+            "Examples: qchunk encode -i sample.fastq -d ./send -t 8\n"
+            "          qchunk encode -i sample.fastq.gz -d ./send-gz -c bit2 -t 8 -b 32\n\n",
             MAX_THREADS, BLOCK_STEP_MB, DEFAULT_BLOCK_MB);
         break;
 
@@ -38,10 +39,11 @@ static void params_show_usage(int mode)
         fprintf(stderr,
             "\nUsage: qchunk merge [options]\n\n"
             "[Required]\n"
-            "    -d|--dir         DIR     receive directory, initially empty or partially filled\n"
-            "    -o|--output      FILE    new single-member QZ archive (no overwrite)\n\n"
+            "    -d|--dir     DIR     receive directory, initially empty or partially filled\n"
+            "    -o|--output  FILE    new single-member QZ archive (no overwrite)\n\n"
             "[Optional]\n"
-            "    -h|--help                show this help\n\n"
+            "    -h|--help            show this help\n\n"
+            "Detect bit2 or bwt from the first chunk. All chunks must use the same codec.\n"
             "Wait for each missing file until it arrives or the command is cancelled.\n"
             "Example: qchunk merge -d ./recv -o sample.qz\n\n");
         break;
@@ -90,6 +92,7 @@ static args_t params_init(int mode)
     }
 
     /* Keep the same headroom for expanded payloads on both sides of the wire. */
+    args.options.codec = QZIP_CODEC_BWT;
     args.options.max_block_bytes = INT32_MAX - 1;
     args.options.target_block_bytes = DEFAULT_BLOCK_MB * MB_SIZE;
     return args;
@@ -111,12 +114,13 @@ static void params_check_option(int mode, int opt, char **argv)
 
 
 static const struct option encode_options[] = {
-    {"input",      required_argument, NULL, 'i'},
-    {"dir",        required_argument, NULL, 'd'},
-    {"thread",     required_argument, NULL, 't'},
-    {"block-size", required_argument, NULL, 'b'},
-    {"help",       no_argument,       NULL, 'h'},
-    {NULL,         0,                 NULL,  0 }
+    {"input",  required_argument, NULL, 'i'},
+    {"dir",    required_argument, NULL, 'd'},
+    {"codec",  required_argument, NULL, 'c'},
+    {"thread", required_argument, NULL, 't'},
+    {"block",  required_argument, NULL, 'b'},
+    {"help",   no_argument,       NULL, 'h'},
+    {NULL,     0,                 NULL,  0 }
 };
 
 
@@ -129,7 +133,7 @@ static args_t params_encode_parse(int argc, char **argv)
 
     max_mb -= max_mb % BLOCK_STEP_MB;
 
-    while ((c = getopt_long(argc, argv, "i:d:t:b:h", encode_options, NULL)) != -1) {
+    while ((c = getopt_long(argc, argv, "i:d:c:t:b:h", encode_options, NULL)) != -1) {
         params_check_option(args.mode, c, argv);
         switch (c) {
         case 'i':
@@ -142,6 +146,13 @@ static args_t params_encode_parse(int argc, char **argv)
         case 'd':
             args.dir = optarg;
             break;
+        case 'c':
+            if (strcmp(optarg, "bit2") && strcmp(optarg, "bwt")) {
+                fprintf(stderr, "[Error:%s] --codec must be 'bit2' or 'bwt'\n", __func__);
+                exit(EXIT_FAILURE);
+            }
+            args.options.codec = !strcmp(optarg, "bit2") ? QZIP_CODEC_BIT2 : QZIP_CODEC_BWT;
+            break;
         case 't':
             if (params_number(optarg, MAX_THREADS, &threads)) {
                 fprintf(stderr, "[Error:%s] --thread must be an integer in 1..%d\n", __func__, MAX_THREADS);
@@ -151,7 +162,7 @@ static args_t params_encode_parse(int argc, char **argv)
             break;
         case 'b':
             if (params_number(optarg, max_mb, &block_mb) || block_mb % BLOCK_STEP_MB) {
-                fprintf(stderr, "[Error:%s] --block-size must be a positive multiple of %d MB "
+                fprintf(stderr, "[Error:%s] --block must be a positive multiple of %d MB "
                         "(1 MB = 1 MiB, SDK maximum %u MB including room for the last record)\n",
                         __func__, BLOCK_STEP_MB, (unsigned)max_mb);
                 exit(EXIT_FAILURE);

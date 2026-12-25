@@ -4,7 +4,7 @@ QzipChunk
 A command-line tool for streaming FASTQ compression and QZ archive assembly.
 
 **PROGRAM:** QzipChunk (`qchunk`)<br>
-**VERSION:** 0.1.0<br>
+**VERSION:** 0.1.1<br>
 **PLATFORMS:** Linux / macOS / Windows<br>
 **ARCHITECTURES:** x86_64 (amd64) / arm64<br>
 **AUTHOR:** Xiaolong Zhang · <xiaolongzhang2015@163.com>
@@ -102,10 +102,11 @@ first numbered file.
 qchunk merge -d recv -o reads.qz
 ```
 
-On the **sender**, encode an existing `reads.fastq.gz` file with four workers.
+On the **sender**, encode an existing `reads.fastq.gz` file with four workers
+and the BIT2 sequence codec.
 
 ```bash
-qchunk encode -i reads.fastq.gz -d send -t 4 -b 128
+qchunk encode -i reads.fastq.gz -d send -t 4 -c bit2
 ```
 
 Copy each numbered `.qz` file and `manifest.json` from `send/` to `recv/`.
@@ -218,20 +219,26 @@ Its parent directory must already exist.
 ## 4.1 `encode`
 
 ```text
-qchunk encode -i FILE -d DIR [-t INT] [-b INT]
+qchunk encode -i FILE -d DIR [-c CODEC] [-t INT] [-b INT]
 ```
 
 | Option | Argument | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `-i`, `--input` | FILE | Yes | — | One regular file containing plain or gzip-compressed FASTQ. |
 | `-d`, `--dir` | DIR | Yes | — | Destination for numbered QZ files and `manifest.json`. |
+| `-c`, `--codec` | CODEC | No | `bwt` | Sequence codec. Accepted values are `bit2` and `bwt` (lowercase). |
 | `-t`, `--thread` | INT | No | `1` | Compression workers, from 1 to 128, plus one reader thread. |
-| `-b`, `--block-size` | INT | No | `128` | Target uncompressed FASTQ size in MiB, from 32 to 2016 in multiples of 32. |
+| `-b`, `--block` | INT | No | `128` | Target uncompressed FASTQ size in MiB, from 32 to 2016 in multiples of 32. |
 | `-h`, `--help` | — | No | — | Print help and exit. |
+
+The default `--codec bwt` uses the Burrows–Wheeler transform. Use
+`--codec bit2` for two-bit packing of A, C, G, and T. BIT2 stores the positions
+of N bases in the quality stream. Both codecs preserve supported FASTQ records.
 
 ### 4.1.1 Block size
 
-Pass an integer such as `-b 64`. The CLI uses 1 MB = 1 MiB (1,048,576 bytes).
+Use `-b 64` or `--block 64` to change the default of 128 MiB to 64 MiB.
+The CLI uses 1 MB = 1 MiB (1,048,576 bytes).
 The reader checks the size after each complete record. A record that crosses
 the target stays in the current block, and the last block can be smaller.
 The compressed file size depends on the reads.
@@ -241,8 +248,8 @@ The compressed file size depends on the reads.
 The encoder holds up to one FASTQ batch per worker plus one for the reader.
 For example, `-t 4` allows up to five batches in memory. Each worker also has
 its own compression workspace and output buffer. Reduce
-`--thread` or `--block-size` if memory is limited. The SDK's 32 MiB BWT
-sub-block size and 8 MiB record limit are independent of `--block-size`.
+`--thread` or `--block` if memory is limited. The SDK's 32 MiB BWT
+sub-block size and 8 MiB record limit are independent of `--block`.
 
 ## 4.2 `merge`
 
@@ -256,6 +263,10 @@ qchunk merge -d DIR -o FILE
 | `-o`, `--output` | FILE | Yes | Path for the new single-member QZ archive. Existing files are never overwritten. |
 | `-h`, `--help` | — | No | Print help and exit. |
 
+`merge` detects BIT2 or BWT from the first chunk and preserves that codec
+without recompression. Every chunk, including the terminal chunk, must use
+the same codec. Other codecs are rejected. Only `encode` accepts `--codec`.
+
 ## 4.3 Diagnostics and exit status
 
 Help, progress, and errors go to standard error. Exit status `0` indicates
@@ -266,8 +277,8 @@ or cancellation.
 
 ## 5.1 FASTQ records
 
-QzipChunk uses Qziplib's strict FASTQ mode and Burrows–Wheeler transform (BWT)
-compression. Each record must fit within 8 MiB and contain exactly four lines.
+Both codecs use Qziplib's strict FASTQ mode. Each record must fit within
+8 MiB and contain exactly four lines.
 End every line with LF, including the last quality line. CRLF is rejected.
 
 | Line | Field | Requirement |
@@ -376,8 +387,9 @@ cmake --build build-tests -j
 (cd build-tests && ctest --output-on-failure)
 ```
 
-The suite covers numbering, protocol checks, fault injection, and a 128 MiB
-boundary case. Add `-LE large` to the CTest command to skip that case or
+The suite covers numbering, BIT2 and BWT round trips, mixed-codec rejection,
+protocol checks, fault injection, and a 128 MiB input that exercises the
+32 and 128 MiB block boundaries. Add `-LE large` to skip that case or
 `-V` for detailed results. Fault injection is confined to the test executable.
 
 Tests decode the merged archive with Qziplib. They also run Qzip validation

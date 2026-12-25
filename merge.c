@@ -83,8 +83,8 @@ static int merge_check_member(merge_t *merge, qzip_file_t *reader, qzip_error_t 
         if (strcmp(prefix, merge->prefix))
             return chunk_error(error, "member name '%s' does not match the transfer prefix", info.name);
 
-        if (info.codec != QZIP_CODEC_BWT)
-            return chunk_error(error, "expected a BWT member");
+        if (info.codec != QZIP_CODEC_BIT2 && info.codec != QZIP_CODEC_BWT)
+            return chunk_error(error, "unsupported member codec (expected BIT2 or BWT)");
 
         *first = info;
     }

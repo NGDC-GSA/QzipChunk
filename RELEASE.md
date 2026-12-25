@@ -22,6 +22,16 @@ manifest verifier.
 | Windows | amd64 | `QzipChunk-windows-amd64.zip` | UCRT |
 | Windows | arm64 | `QzipChunk-windows-arm64.zip` | UCRT |
 
+## QzipChunk v0.1.1 (2026-12-25)
+
+- `qchunk encode` accepts `-c bit2` or `--codec bit2` for two-bit sequence
+  encoding. BWT remains the default and can be selected with `--codec bwt`.
+- `--block` replaces `--block-size`. Update existing scripts to use `--block`
+  or `-b`. The default FASTQ block size remains 128 MiB.
+- `qchunk merge` detects BIT2 or BWT automatically and rejects transfers
+  that mix codecs or use an unsupported codec.
+
+
 ## QzipChunk v0.1.0 (2026-12-17)
 
 QzipChunk lets you start transferring a plain or gzip-compressed FASTQ file while compression

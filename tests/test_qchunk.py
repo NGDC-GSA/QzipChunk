@@ -21,6 +21,8 @@ else:
 
 MB = 1 << 20
 HEADER, END = 1024, 512
+CODEC_OFFSET = 12
+BIT2, BWT, REFERENCE = 1, 2, 3
 
 
 def record(index, length=118):
@@ -169,24 +171,74 @@ class Protocol(Case):
         for command in ("encode", "merge"):
             self.assertIn(b"[Required]", self.command(cli.qchunk, command, "-h"))
             self.command(cli.qchunk, command, success=False)
+        encode_help = self.command(cli.qchunk, "encode", "--help")
+        self.assertIn(b"-c|--codec", encode_help)
+        self.assertIn(b"[bwt]", encode_help)
+        self.assertIn(b"-b|--block ", encode_help)
+        self.assertIn(b"[128]", encode_help)
         for value in ("0", "-32", "48", "32.5", "128MB", " 32", "+32", "2048", "18446744073709551616"):
             with self.subTest(size=value):
                 self.assertIn(b"32 MB", self.encode("-b", value, success=False))
         for args in (("-t", "129"), ("-t", "0"), ("-t", "1.5"), ("-o", "file"),
-                     ("-i", "another.fq.gz"), ("-b",), ("extra",)):
+                     ("-i", "another.fq.gz"), ("-b",), ("--block-size", "64"),
+                     ("-c",), ("--codec=",), ("extra",)):
             self.encode(*args, success=False)
+        for codec in ("reference", "BIT2", "BWT", "bit", "bwt ", "1"):
+            with self.subTest(codec=codec):
+                self.assertIn(b"--codec", self.encode("--codec", codec, success=False))
         self.command(cli.qchunk, "merge", "-d", self.recv, "-o", self.output, "-t", "1", success=False)
+        self.command(cli.qchunk, "merge", "-d", self.recv, "-o", self.output, "--codec", "bwt", success=False)
         self.assertFalse(self.send.exists())
         for size in ("32", "96", "128", "256", "2016"):
             self.command(cli.qchunk, "encode", "--input", self.source, "--dir", self.root / size,
-                         "--thread", "1", "--block-size", size)
+                         "--thread", "1", "--block", size)
 
     def test_single(self):
         self.encode()
         self.check_manifest([3])
         self.merge(self.send)
+        self.assertEqual(self.output.read_bytes()[CODEC_OFFSET], BWT)
         self.check_result(1)
         self.no_temp()
+
+    def test_bit2(self):
+        self.encode("-c", "bit2")
+        self.check_manifest([3])
+        self.merge(self.send)
+        self.assertEqual(self.output.read_bytes()[CODEC_OFFSET], BIT2)
+        self.check_result(1)
+        self.no_temp()
+
+    def test_mixed_codecs(self):
+        self.encode("--codec", "bwt", binary=cli.fault)
+        bwt = self.send
+        self.send = self.root / "bit2"
+        self.encode("--codec", "bit2", binary=cli.fault)
+        for i in range(1, 5):
+            self.deliver(i)
+        # Replace either a DATA chunk or the terminal chunk with its BWT counterpart.
+        for i in (2, 4):
+            with self.subTest(chunk=i):
+                self.deliver(i, (bwt / self.part(i).name).read_bytes())
+                self.assertIn(b"inconsistent", self.merge(success=False))
+                self.assertFalse(self.output.exists())
+                self.no_temp()
+                self.deliver(i)
+        self.merge()
+        self.check_result(3)
+
+    def test_unsupported_codec(self):
+        self.source.write_bytes(gzip.compress(b""))
+        self.encode("-c", "bit2")
+        terminal = bytearray(self.part(1).read_bytes())
+        terminal[CODEC_OFFSET] = REFERENCE
+        self.deliver(1, terminal)
+        self.assertIn(b"unsupported member codec", self.merge(success=False))
+        self.assertFalse(self.output.exists())
+        self.no_temp()
+        self.deliver(1)
+        self.merge()
+        self.check_result(0)
 
     def check_input_format(self, name, data, counts):
         self.source = self.root / name
@@ -427,7 +479,7 @@ class Boundaries(Case):
         default = self.check_manifest([4*n, 3])
         self.assertEqual(default["blocks"][0]["fastq_bytes"], 128*MB + 2)
         self.send = self.root / "explicit"
-        self.encode("-b", "128")
+        self.encode("--block", "128", "--codec", "bwt")
         self.assertEqual(default, self.check_manifest([4*n, 3]))
 
 
