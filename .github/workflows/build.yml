@@ -82,7 +82,7 @@ jobs:
       - name: Package with CPack
         run: cpack --config build/CPackConfig.cmake -C Release -B build/packages
 
-      - name: Verify architecture, version and FASTQ round trip
+      - name: Verify architecture, static linkage on Linux, version and FASTQ round trip
         run: >-
           python .github/scripts/package.py verify ${{ matrix.platform }} ${{ matrix.arch }} build
           --tag ${{ needs.version.outputs.tag }}
