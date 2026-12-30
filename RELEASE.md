@@ -15,14 +15,40 @@ manifest verifier.
 
 | Platform | Architecture | Archive | Runtime |
 | --- | --- | --- | --- |
-| Linux | amd64 | `QzipChunk-linux-amd64.tar.gz` | glibc 2.38 or later |
-| Linux | arm64 | `QzipChunk-linux-arm64.tar.gz` | glibc 2.38 or later |
+| Linux | amd64 | `QzipChunk-linux-amd64.tar.gz` | Fully static since v0.1.2 |
+| Linux | arm64 | `QzipChunk-linux-arm64.tar.gz` | Fully static since v0.1.2 |
 | macOS | amd64 (Intel) | `QzipChunk-macos-amd64.tar.gz` | macOS 12 or later |
 | macOS | arm64 (Apple Silicon) | `QzipChunk-macos-arm64.tar.gz` | macOS 12 or later |
 | Windows | amd64 | `QzipChunk-windows-amd64.zip` | UCRT |
 | Windows | arm64 | `QzipChunk-windows-arm64.zip` | UCRT |
 
+Linux packages through v0.1.1 require glibc 2.38 or later at runtime.
+
+## QzipChunk v0.1.2 (2026-12-30)
+
+### Linux builds
+
+- The amd64 and arm64 release packages now include a fully static `qchunk`.
+  Both run without a system glibc installation. The release workflow checks
+  the packaged executable for an ELF interpreter and shared library dependencies
+  before upload.
+- Native Linux builds link glibc statically by default. Use
+  `-DQCHUNK_LINUX_STATIC=OFF` to link it dynamically. The Zig 0.14.1
+  cross-build uses dynamic glibc and now targets glibc 2.34 on both architectures.
+
+### Compatibility and validation
+
+- QzipChunk now bundles Qziplib 0.1.0 (C ABI 2). Existing QZ 1.1.1 archives
+  and numbered chunks need no conversion. When building from source, use a
+  fresh build directory. Both `encode` and `merge` report an error if the
+  Qziplib headers and linked library disagree on the ABI version.
+- `qchunk merge` now checks the reference ID alongside the reference name
+  and MD5 digest in every chunk, including the terminal chunk. A mismatch
+  stops the merge before the output archive is published.
+
 ## QzipChunk v0.1.1 (2026-12-25)
+
+### Features
 
 - `qchunk encode` accepts `-c bit2` or `--codec bit2` for two-bit sequence
   encoding. BWT remains the default and can be selected with `--codec bwt`.

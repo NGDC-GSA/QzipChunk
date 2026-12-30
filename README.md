@@ -4,7 +4,7 @@ QzipChunk
 A command-line tool for streaming FASTQ compression and QZ archive assembly.
 
 **PROGRAM:** QzipChunk (`qchunk`)<br>
-**VERSION:** 0.1.1<br>
+**VERSION:** 0.1.2<br>
 **PLATFORMS:** Linux / macOS / Windows<br>
 **ARCHITECTURES:** x86_64 (amd64) / arm64<br>
 **AUTHOR:** Xiaolong Zhang · <xiaolongzhang2015@163.com>
@@ -65,6 +65,10 @@ validate or decode the finished archive.
 Extract the release package for your platform and add its `bin/` directory to
 `PATH`, or [build from source](#3-building) and add the build directory to
 `PATH`. Run `qchunk --help` to check the installation.
+
+Starting with v0.1.2, both Linux release packages contain a fully static
+`qchunk` that runs without a system glibc installation. The macOS packages
+require macOS 12 or later, and the Windows packages use the system UCRT.
 
 ## 2.1 Create a local archive
 
@@ -128,22 +132,31 @@ gzip -dc reads.fastq.gz | cmp - restored-reads/reads.fastq
 
 ## 3.1 Requirements
 
-Use CMake 3.16 or later, a C99 compiler, POSIX threads, and the complete
-`qziplib/` SDK included in the source tree. CMake detects the compiler target
-and prints the selected static library path. Qziplib and its compression
+Use CMake 3.16 or later, a C99 compiler, POSIX threads, and the bundled
+Qziplib 0.1.0 SDK (C ABI 2) in `qziplib/`. CMake detects the compiler target
+and prints the SDK version and static library path. Qziplib and its compression
 dependencies are linked statically. No separate Qziplib build or OpenSSL
 installation is required.
 
+When upgrading from Qziplib 0.0.1, use a fresh build directory to recompile
+and relink with matching ABI 2 headers and libraries. Both `encode` and
+`merge` stop if the SDK headers and linked library report different ABI
+versions. Existing QZ 1.1.1 archives and numbered chunks need no conversion.
+
 | Platform | Build tools | Runtime | Executable |
 | --- | --- | --- | --- |
-| Linux | GCC or Clang | glibc 2.38 or later | `qchunk` |
+| Linux | GCC or Clang and glibc development files (including `libc.a` for static builds) | No shared libraries by default | `qchunk` |
 | macOS | Apple Clang and the macOS SDK | macOS 12 or later for release packages | `qchunk` |
 | Windows | LLVM-MinGW UCRT, winpthreads, and Ninja | UCRT | `qchunk.exe` |
 
-All three platforms support amd64 and arm64. The bundled Linux libraries require
-glibc and do not support musl. Windows builds link winpthreads statically and
-embed a UTF-8 application manifest. The Windows SDK requires MinGW and does
-not support MSVC.
+All three platforms support amd64 and arm64. Native Linux builds link glibc
+statically by default. The bundled SDK does not support musl. Use
+`-DQCHUNK_LINUX_STATIC=OFF` for a local build with dynamic glibc. Its runtime
+requirement depends on the toolchain and system libraries used at link time.
+The [Zig build](#331-linux-with-zig-0141) targets glibc 2.34 on both architectures.
+
+Windows builds link winpthreads statically and embed a UTF-8 application
+manifest. The Windows SDK requires MinGW and does not support MSVC.
 
 ## 3.2 Native builds
 
@@ -175,6 +188,11 @@ These examples use Ninja and the target tools on `PATH`. For Linux and Windows
 arm64 builds, set `QCHUNK_ARCH=aarch64` and choose a new build directory.
 
 ### 3.3.1 Linux with Zig 0.14.1
+
+Zig supplies glibc import stubs only. Leave `QCHUNK_LINUX_STATIC=OFF` (the
+default for this toolchain). The resulting executable links Qziplib statically
+and requires glibc 2.34 or later at runtime. For a fully static executable,
+use a Linux release package or a [native Linux build](#321-linux-and-macos).
 
 ```bash
 cmake -S . -B build-linux-amd64 -G Ninja \
@@ -338,11 +356,14 @@ one END block with the combined totals.
 4. Deliver the terminal chunk and `manifest.json`. Keep all DATA files on the
    receiver until verification succeeds.
 
-`merge` opens only the next expected file. It checks the member name and codec
-settings, compressed data checksums, END totals, and physical end of file.
-It rejects truncated files, extra DATA blocks or members, trailing bytes,
-and conflicting transfer prefixes. The final archive appears only after
-`merge` reaches a valid terminal chunk in sequence.
+`merge` opens only the next expected file. Every chunk, including the terminal
+chunk, must match the first chunk's member name, codec settings, reference ID,
+reference name, and reference MD5 digest. Timestamps may differ.
+
+`merge` checks compressed data checksums, END totals, and physical end of file.
+It rejects truncated files, extra DATA blocks or members, trailing bytes, and
+conflicting transfer prefixes. The final archive appears only after `merge`
+reaches a valid terminal chunk in sequence.
 
 ## 6.2 Verify the manifest
 
@@ -410,7 +431,9 @@ and decoding if `qzip` is on `PATH` or you configure CMake with
 The workflow checks the release notes and builds all six platform and
 architecture combinations. Each job runs CTest, packages the executable, checks
 its architecture and version, and compares the decoded FASTQ byte for byte
-with the input. Failed test logs are available in `logs-<platform>-<arch>`.
+with the input. Both Linux jobs reject a packaged `qchunk` if `readelf` finds
+an ELF interpreter (`PT_INTERP`) or a shared library dependency (`DT_NEEDED`).
+Failed test logs are available in `logs-<platform>-<arch>`.
 
 After all jobs pass, the workflow verifies the package checksums and publishes
 four tarballs and two ZIP files with release notes and SHA-256 digests.
