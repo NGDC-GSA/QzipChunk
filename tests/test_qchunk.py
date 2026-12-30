@@ -240,6 +240,27 @@ class Protocol(Case):
         self.merge()
         self.check_result(0)
 
+    def test_member_metadata(self):
+        self.encode()
+        self.deliver(1)
+        end = self.part(2).read_bytes()
+        # QZ 1.1.1 header offsets, independent of the SDK's C structure layout.
+        for field, offset in (("refer_name", 144), ("refer_md5", 320), ("refer_id", 336)):
+            with self.subTest(field=field):
+                changed = bytearray(end)
+                changed[offset] ^= 1
+                self.deliver(2, changed)
+                self.assertIn(b"inconsistent", self.merge(success=False))
+                self.assertFalse(self.output.exists())
+                self.no_temp()
+
+        # Different members may have been written at different times.
+        timestamped = bytearray(end)
+        struct.pack_into("<I", timestamped, 340, 1234567890)
+        self.deliver(2, timestamped)
+        self.merge()
+        self.check_result(1)
+
     def check_input_format(self, name, data, counts):
         self.source = self.root / name
         self.source.write_bytes(data)
