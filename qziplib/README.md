@@ -1,10 +1,10 @@
 # Qziplib
 
 Qziplib is a C/C++ SDK for FASTQ compression, decompression and integrity
-verification.
+verification. SDK **0.1.0** uses C ABI **2** and QZ archive format **1.1.1**.
 
 File and block APIs use the same codecs in `src/core/`. The library owns the
-algorithms and format rules. Applications, including a future Qzip CLI, can
+algorithms and format rules. Applications such as the Qzip CLI can
 provide their own queues and worker pools around SDK contexts and blocks.
 Whole-file compression, decompression and verification also provide bounded
 block workers configured by options.thread_count.
@@ -71,11 +71,47 @@ the default model. [English](docs/MODELS_EN.md) · [Chinese](docs/MODELS_ZH.md)
 The streaming SDK has been exercised on macOS x86_64 with AppleClang 15.
 The test suite covers CLI interoperability, pipe I/O, ordered verification and installed consumers.
 
+### Quality measurement and complexity model tools
+
+Enable `QZIPLIB_BUILD_TOOLS` to build the standalone C sampler
+`quality_order_block` against the static SDK and copy the Python fitter
+`complex_model.py` into the same `tools/` directory. Only the sampler runs
+order trials. Running the fitter requires Python 3.9+ and its standard library.
+Keep `quality_model/` beside the script.
+
+```sh
+cmake -S . -B build-tools -DCMAKE_BUILD_TYPE=Release -DQZIPLIB_BUILD_TOOLS=ON
+cmake --build build-tools --target quality_order_block -j4
+build-tools/tools/quality_order_block --in examples/data/reads.fastq --min-sym 1 > samples.csv
+python3 build-tools/tools/complex_model.py --input samples.csv --dump > model.txt
+build-tools/tools/quality_order_block --in examples/data/reads.fastq --min-sym 1 --model model.txt
+```
+
+The program reads plain FASTQ or `.gz` input, writes CSV to stdout and
+appends to a file when given `--out`. The default batch target is 128 MiB,
+counting all four canonical FASTQ lines, including `+\n`, just like the SDK
+encoder. Block boundaries can differ from older samplers that omitted `+\n`.
+The SDK's block limit allows `--block-mb` values from 1 to 2047.
+The tool measures raw qualities
+before the production encoder marks `N` positions. Use `--model FILE` to
+replace the embedded model for one run. The commands above check the data flow.
+For training, collect multiple runs and validate on separate input.
+See the guides in [English](tools/quality_complex/README_EN.md) and
+[Chinese](tools/quality_complex/README_ZH.md).
+
+Regular installs put both tools in `bin/` and the guides in
+`share/qziplib/docs/quality_complex/`. Unified SDK builds put the tools and
+guides together in `lib/<platform>/<arch>/tools/`. On Windows the executable
+is `quality_order_block.exe`. Use the sampler from the same SDK as the encoder.
+
 ### GitHub Actions SDK
+
+**Build Private** always includes `tools/` and `static.sha256` alongside the
+static and shared libraries for all six targets. Each release contains one SDK archive.
 
 Download `qziplib-<version>.tar.gz` from GitHub Releases.
 The archive includes this project `README.md` at its root. The SDK guides are
-under `share/qziplib/docs/`. [Qziplib Releases](https://github.com/NGDC/Qziplib/releases)
+under `share/qziplib/docs/`. [Qziplib Releases](https://github.com/NGDC-GSA/Qziplib/releases)
 
 The package shares `include/qzip.h` and `include/qzip.hpp` across all six
 targets. Under `lib/`, Linux, macOS and Windows each have `amd64/` and `arm64/`
@@ -90,8 +126,12 @@ library or `Qziplib::Static` for the static library. Configure each macOS
 architecture in its own build directory. For pkg-config, set
 `PKG_CONFIG_PATH` to `<sdk>/lib/<platform>/<arch>/pkgconfig`.
 
+CI builds and tests the Linux amd64 and arm64 libraries on Ubuntu 22.04
+with glibc 2.35. Linking `Qziplib::Static` includes Qziplib in your executable.
+Your application's final link determines which system libraries it requires.
+
 The Windows libraries use LLVM-MinGW UCRT 20250826. Use `libqzip.dll.a` at
-link time and place the matching `libqzip.dll` beside the application for
+link time and place the matching `libqzip-2.dll` beside the application for
 deployment. The DLL links winpthreads statically.
 CI also builds a static consumer with `-static`.
 
@@ -131,7 +171,7 @@ cmake --build build-arm64 -j4
 ## Use from a CMake project
 
 ```cmake
-find_package(Qziplib CONFIG REQUIRED)
+find_package(Qziplib 0.1.0 CONFIG REQUIRED)
 target_link_libraries(your_target PRIVATE Qziplib::Qziplib)
 
 # When both variants are installed, select the static library explicitly:
@@ -271,12 +311,16 @@ optional RAII wrappers. No private or third-party headers are required.
 | Whole-file conversion and verification | `qzip_compress_file`, `qzip_decompress_file`, `qzip_verify_file` |
 | Byte streams | `qzip_qzip_open`, `qzip_read`, `qzip_write`, `qzip_finish`, `qzip_close` |
 | Raw FASTQ cache streams | `qzip_fastq_open`, `qzip_fastq_read_cache`, `qzip_fastq_write_cache`, `qzip_fastq_close` |
+| Independent gzip output per FASTQ batch | `qzip_cache_gzip` |
 | Custom I/O | `qzip_qzip_open_io`, `qzip_fastq_open_io` |
 | Individual FASTQ records | `qzip_read_record`, `qzip_write_record` |
 | Record batches | `qzip_cache_*`, `qzip_read_records`, `qzip_write_records` |
 | Memory block codecs | `qzip_ctx_*`, `qzip_block_compress`, `qzip_block_decompress` |
+| Per-block encoding statistics | `QZIP_ENCODE_STATS`, `qzip_block_compress`, `qzip_block_get_info` |
 | Block transfer and verification | `qzip_block_export`, `qzip_block_parse`, `qzip_block_verify` |
 | Precompressed block archives | `qzip_read_block`, `qzip_write_block` |
+| Member headers and totals | `qzip_member_info_init`, `qzip_get_member_info`, optional `QZIP_ENCODE_TIMESTAMP` |
+| Structure-only member scan | `qzip_scan_member` followed by `qzip_next_member` |
 | Reference indexes and quality models | `qzip_refer_*`, `qzip_model_*` |
 
 See [examples/README.md](examples/README.md) for build and run commands.
@@ -312,8 +356,7 @@ reports describe the successfully verified prefix even on failure. All worker
 threads are joined before the helper returns.
 
 The default value of one processes blocks on the calling thread and creates no
-worker threads. Zero also selects one for compatibility with older initialized
-options. The thread count excludes the calling I/O thread when workers are used.
+worker threads. Zero also selects one. The thread count excludes the calling I/O thread when workers are used.
 memory_limit_bytes applies to each context; queued caches/blocks and vendor
 allocations are additional memory, so peak usage grows with worker count.
 
@@ -330,6 +373,16 @@ installed package metadata derive from those definitions.
 
 During 0.x development, CMake package compatibility is declared within the
 same minor release series. The shared-library ABI version is tracked separately.
+When moving from 0.0.1, update versioned CMake requests to 0.1.0 and rebuild
+and relink all consumers with matching ABI 2 headers and libraries. Use a
+clean installation directory. The runtime names are `libqzip.so.2` on Linux,
+`libqzip.2.dylib` on macOS and `libqzip-2.dll` on Windows. ABI 1 binaries
+require their original library.
+
+Use the full structure size with each initializer. The new member layout
+includes `payload_bytes`, `version`, `modify_time`, `refer_id`, `refer_name`
+and `refer_md5`. Block metadata uses `refer_md5` and includes `stats` even
+when statistics collection is disabled. Existing QZ 1.1.1 files need no conversion.
 
 On-disk QZ compatibility constants live in `src/format/qz_format.h`.
 They describe the file layout independently of the SDK release version.
@@ -352,6 +405,8 @@ src/bwtindex/      BWA-derived indexing and reference utilities
 src/internal/      Private declarations and legacy error/allocation bridge
 external/          Bundled dependencies and their licenses
 resource/          Universal model, also embedded in the library
+tools/quality_evaluate/  Standalone C sampler that writes block measurements to CSV
+tools/quality_complex/   Python complexity model fitter and training guides
 cmake/             Dependency setup, installation and package exports
 examples/c/        C99 whole-file and memory-block examples
 examples/cpp/      C++17 record and serialized-block examples
@@ -376,6 +431,7 @@ Bundled dependencies in `external/` use their upstream layouts.
 | `QZIPLIB_BUILD_SHARED` | ON | Build the shared library |
 | `QZIPLIB_BUILD_STATIC` | ON | Build the static library |
 | `QZIPLIB_BUILD_TESTS` | OFF | Build SDK regression tests |
+| `QZIPLIB_BUILD_TOOLS` | OFF | Build `quality_order_block` and stage `complex_model.py` with `QZIPLIB_BUILD_STATIC=ON` |
 | `QZIPLIB_BUILD_EXAMPLES` | ON standalone, OFF embedded | Build C/C++ examples |
 | `QZIPLIB_ENABLE_THREAD_SANITIZER` | OFF | Enable TSan in a separate build |
 | `QZIPLIB_ENABLE_SANITIZERS` | OFF | Enable ASan/UBSan with Clang or GCC |
@@ -385,9 +441,10 @@ Bundled dependencies in `external/` use their upstream layouts.
 The top-level [CMakeLists.txt](CMakeLists.txt) groups library variants, optional
 tests/examples, dependency selection and sanitizer settings separately.
 The `cmake/` modules handle version extraction, dependencies, symbol isolation,
-library targets and installation. `cmake/library.cmake` lists SDK translation
-units explicitly; `cmake/qzip.symbols` lists the public C exports. Tests keep
-these manifests aligned with source files and the public header.
+library targets and installation. Module filenames use PascalCase.
+[Library.cmake](cmake/Library.cmake) lists the SDK translation units.
+[Qziplib.symbols](cmake/Qziplib.symbols) lists the public C exports. Tests keep
+both lists aligned with the source files and public header.
 
 Bundled dependency symbols use the private `qzip_vendor_` prefix to reduce
 link conflicts in host applications. SYSTEM mode requires development packages
@@ -406,3 +463,9 @@ BUNDLED is the locally validated configuration.
 Qziplib retains the original project's GPLv3 [LICENSE](LICENSE), source
 copyright notices and third-party licenses. This extraction does not change
 the licensing terms.
+
+For a unified, bundled install with static libraries and tools enabled, each
+target directory includes `static.sha256`. It binds the public C header,
+model, static libraries, sampler and Python fitter installed together. Check it from the SDK
+root. See [parallel gzip output](docs/SDK_EN.md#parallel-fastq-gzip-output)
+for independent, ordered FASTQ gzip members.

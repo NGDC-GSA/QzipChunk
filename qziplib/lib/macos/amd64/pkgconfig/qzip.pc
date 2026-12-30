@@ -4,7 +4,7 @@ libdir=${prefix}/lib/macos/amd64
 includedir=${prefix}/include
 Name: Qziplib
 Description: FASTQ compression C ABI and C++ SDK
-Version: 0.0.1
+Version: 0.1.0
 Libs: -L${libdir} -lqzip
 Libs.private: -L${libdir}/qziplib -lqzip_vendor_z -lqzip_vendor_bz2 -lqzip_vendor_deflate -lqzip_vendor_sais -lm 
 Cflags: -I${includedir}

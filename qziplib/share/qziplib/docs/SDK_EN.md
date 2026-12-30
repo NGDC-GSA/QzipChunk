@@ -2,6 +2,14 @@
 
 [Simplified Chinese](SDK_ZH.md)
 
+Qziplib **0.1.0** reports C ABI version **2** and uses QZ archive format **1.1.1**.
+When upgrading from 0.0.1, update versioned CMake requests to 0.1.0.
+Install into a clean directory and rebuild and relink all C and C++ callers
+with matching ABI 2 headers and libraries. ABI 1 binaries require their
+original library. Existing QZ 1.1.1 archives need no conversion.
+Use `refer_id`, `refer_name` and `refer_md5` in member metadata and
+`refer_md5` in block metadata.
+
 For file paths, use `qzip_compress_file`, `qzip_decompress_file`, or
 `qzip_verify_file`. If you already have a writable batch of reads, pass it to
 `qzip_write_records` to write a DATA block. To retain or transfer compressed
@@ -114,14 +122,15 @@ Handle these cases separately in read loops. Pass `NULL` for an optional
 and, for an I/O error, `error.system_errno`. Archive diagnostics use zero-based
 member, block, and record indexes. The record index is relative to the member.
 
-Initialize a public structure that contains `struct_size` with its matching
-`*_init(&value, sizeof(value))` function, and keep reserved fields zero. The
-SDK accesses the fields it knows within the supplied size. Older options
-structures inherit defaults for missing fields. With a null pointer or an
-unsupported size, void initializers return immediately and `qzip_option_init`
-returns `QZIP_EINVAL`. Queries and verification calls reject metadata or
-report structures that are too small. If the error structure is too small,
-use the return code for diagnostics.
+Initialize each structure containing `struct_size` with its matching
+`*_init(&value, sizeof(value))` and keep reserved fields zero. ABI 2 requires
+the full public type, including all of `qzip_block_info_t` even when statistics
+are disabled. The SDK preserves the declared size and any extra trailing
+storage. Invalid sizes clear `struct_size` when the supplied space holds the
+size field. A null pointer or less than four bytes leaves storage untouched.
+`qzip_option_init` returns `QZIP_EINVAL` for invalid arguments. Queries and
+verification reject undersized metadata or reports. With an undersized
+diagnostic buffer, use the return code.
 
 | `qzip_option_t` field | Default | Usage |
 | --- | --- | --- |
@@ -132,6 +141,7 @@ use the return code for diagnostics.
 | `max_record_bytes` | 8 MiB | Cap one complete FASTQ record. Stream parsers count input bytes and caches count the canonical record bytes. |
 | `bwt_chunk_mb` | 32 | Set the BWT sequence chunk size to 16, 32, or 64 MiB within a DATA block. Each sequence must be smaller than one chunk. |
 | `memory_limit_bytes` | 512 MiB | Set the workspace budget for a codec context, including its staging area. Reference loading and building also accept this option through `limits`. A zero value selects an unlimited workspace budget. |
+| `encode_flags` | 0 | Set `QZIP_ENCODE_STATS` on a block context to collect diagnostics or `QZIP_ENCODE_TIMESTAMP` on a QZ writer to timestamp each member. Combine them with bitwise OR. |
 | `thread_count` | 1 | Set the number of workers for the three whole-file operations that take paths. Use 1 through 256. A zero value selects 1. |
 | `reference`, `model` | `NULL` | Supply a reference index or quality model for the selected operation. |
 
@@ -167,6 +177,10 @@ have consumed part of the first member header.
 | `qzip_fastq_write_cache` | Borrow the cache and write each record as name, sequence, `+`, and quality, with LF after each field. The caller can reuse the batch after the call returns. |
 | `qzip_fastq_close` | Flush a writer, release the handle, and close any SDK-owned transport. Check the return status for flush or close failures. |
 | `qzip_fastq_abort` | Release the handle, parsing buffers, and any SDK-owned transport on an error path. |
+
+The batch target, hard limit and `qzip_cache_bytes` count all four canonical
+lines, including `+\n`. The standalone sampler uses the same rule.
+Decoders follow the DATA headers stored in each archive.
 
 A reader pulls bytes into a 64 KiB buffer. The parser
 keeps partial lines across callbacks. Each line has a reusable buffer that
@@ -253,6 +267,21 @@ keep beyond that point. [Cache implementation](../src/fastq/cache.c)
 | `qzip_block_compress` | Encode a nonempty writable cache, processing sequence and quality data in place. Pass a created block as `out`. Success replaces its contents and retains its capacity. Failure preserves the previous block. |
 | `qzip_block_decompress` | Borrow a block and replace the destination cache with decoded records on success. If the call fails, the caller can still use the previous contents of the destination cache. |
 
+Set `options.encode_flags |= QZIP_ENCODE_STATS` before creating the context.
+After `qzip_block_compress` succeeds, call `qzip_block_info_init(&info, sizeof(info))`
+and `qzip_block_get_info` to read `info.stats`. Statistics are zero when disabled
+or when the block was read or parsed. They are never stored in the archive.
+
+Give each outstanding task its own block. The block
+owns the `name_field_count` entries of `name_fields` until the block is
+cleared, replaced or destroyed. A worker can immediately reuse its context and input cache.
+Each field records its method ID and encoded length, excluding directory
+entries. `original_bytes` and `encoded_bytes` use the three `QZIP_STREAM_*`
+indexes. Raw counts include LF and omit the plus line. `map_ratio` is the
+aligned fraction, or −1 outside reference encoding. `quality_method` is
+1 for constant, 2 for RLE/Huffman, 3 for PPM or 4 for range coding.
+`ppm_order` is zero unless method 3 was used.
+
 The first encode initializes the core encoder and
 prepares the quality model. For each batch, the SDK checks that the records,
 column totals, and sizes meet the input requirements before modifying the
@@ -293,7 +322,7 @@ needs its own output block. Models and reference indexes can be shared.
 | `qzip_block_clear` | Discard the content and borrowed views, retaining capacity. Filling the block again also replaces its previous contents. |
 | `qzip_block_info_init` | Initialize the destination structure for `qzip_block_get_info`. |
 | `qzip_verify_report_init` | Initialize a verification report or reset it before collecting statistics for another set of blocks. |
-| `qzip_block_get_info` | Copy metadata such as codec, record count, and encoded and decoded byte counts. `encoded_bytes` includes the 512-byte DATA header. |
+| `qzip_block_get_info` | Copy metadata such as codec, record count, and encoded and decoded byte counts. `encoded_bytes` includes the 512-byte DATA header. `refer_md5` holds the MD5 of the packed reference (`.pac`) or all zeros for reference-free codecs. |
 | `qzip_block_get_stream` | Borrow the compressed bytes and length for `QZIP_STREAM_NAME`, `QZIP_STREAM_SEQUENCE`, or `QZIP_STREAM_QUALITY`. |
 | `qzip_block_export` | Query the required size with `buffer = NULL`, then supply a caller-owned buffer and capacity to export a complete archive with one member and one DATA block. |
 | `qzip_block_parse` | Parse a complete byte sequence containing exactly one member, one DATA block, and a final END. Check bounds, limits, and compressed checksums before copying DATA into a caller-owned block. |
@@ -371,7 +400,20 @@ Opening a reader consumes the first member header. [QZ file format](FORMAT_EN.md
 | `qzip_qzip_open_io` | Read or write QZ through the caller's synchronous callbacks, including over pipes. Use `QZIP_IO_OWN` to transfer responsibility for closing the transport. |
 | `qzip_qzip_open_fp` | Borrow a `FILE *` at its current position. It can represent standard input, standard output, or a pipe. The caller closes the stream after releasing the SDK handle. |
 | `qzip_member_info_init` | Initialize the destination structure for member information. |
-| `qzip_get_member_info` | Copy the current member's name, codec, reference identifier, and running totals. Reading END resolves the final totals. |
+| `qzip_get_member_info` | Copy the name, codec, four version bytes, Unix time and running totals. Reference details include the registry ID `refer_id` (zero if unspecified), basename `refer_name` and MD5 of the `.pac` file `refer_md5`. Reading END resolves the final totals. |
+
+A writer with `QZIP_ENCODE_TIMESTAMP` records the current Unix time when
+starting each member, including empty members. The source file's filesystem
+timestamp is independent. The default is zero for reproducible output.
+Readers report the actual timestamp stored in the archive.
+
+For a quick inventory, call `qzip_scan_member` on a fresh member. It reads
+sequentially with a 64 KiB buffer, validates DATA headers and END totals,
+and reports truncation. No reference index is needed. On `QZIP_OK`, read
+`block_count`, `decoded_bytes` and `payload_bytes` with `qzip_get_member_info`. Payload bytes exclude the member, DATA and END headers.
+Call `qzip_next_member` to start the next member or confirm final EOF.
+A scan skips payload checksums. For integrity checks use `qzip_verify_stream`
+on a freshly opened archive with `QZIP_VERIFY_COMPRESSED` or `QZIP_VERIFY_DECODED`.
 
 ## 4.2 Reading and writing archive data
 
@@ -381,6 +423,7 @@ Opening a reader consumes the first member header. [QZ file format](FORMAT_EN.md
 | Single records | `qzip_read_record` | `qzip_write_record` | The reader returns a borrowed view. The writer copies records into batches, so the caller can reuse the original fields after the call. |
 | Batches | `qzip_read_records` | `qzip_write_records` | The reader copies records into a caller-owned cache. Each successful write of a nonempty batch consumes its records and writes one DATA block. |
 | Compressed blocks | `qzip_read_block` | `qzip_write_block` | The reader fills a created block and checks structure and compressed MD5. EOF and read errors leave the block empty. The writer borrows the block, checks its compressed MD5, codec configuration, and reference identifier, and writes DATA. |
+| Member scan | `qzip_scan_member` | — | Consume one member through END, including an empty member. |
 
 Choose one data access mode per member. Attempting to change modes within a
 member returns `QZIP_ESTATE`. The byte count reports progress even if the
@@ -501,7 +544,7 @@ expected member. For callback or `FILE *` input, use the matching
 Download `qziplib-<version>.tar.gz` from GitHub Releases or extract it from the
 `qziplib-<version>` artifact of a successful **Build Private** run. The archive
 root contains the project README. One copy of the public headers serves all
-six platform and architecture combinations. [Qziplib Releases](https://github.com/NGDC/Qziplib/releases)
+six platform and architecture combinations. [Qziplib Releases](https://github.com/NGDC-GSA/Qziplib/releases)
 
 ```text
 qziplib-<version>/
@@ -521,24 +564,53 @@ qziplib-<version>/
 │   │   ├── amd64/     libqzip.a, libqzip*.dylib
 │   │   └── arm64/     libqzip.a, libqzip*.dylib
 │   └── windows/
-│       ├── amd64/     libqzip.a, libqzip.dll.a, libqzip.dll
-│       └── arm64/     libqzip.a, libqzip.dll.a, libqzip.dll
+│       ├── amd64/     libqzip.a, libqzip.dll.a, libqzip-2.dll
+│       └── arm64/     libqzip.a, libqzip.dll.a, libqzip-2.dll
 └── share/qziplib/
     ├── docs/
     ├── resource/
     └── licenses/
 ```
 
-Each architecture directory also contains bundled static dependencies in
-`qziplib/`, internal CMake exports in `cmake/Qziplib/`, and
-`pkgconfig/qzip.pc`. Linux and macOS retain the versioned shared libraries
-and their symbolic links. On Windows, `libqzip.dll.a` is the MinGW import
-library.
+**Build Private** packages the sampler, the Python fitter, both guides and a
+`static.sha256` manifest for all six targets. The Linux amd64 directory illustrates the layout.
+
+```text
+lib/linux/amd64/
+├── cmake/Qziplib/
+│   ├── QziplibTarget.cmake
+│   ├── QziplibTargets.cmake
+│   └── QziplibTargets-release.cmake
+├── libqzip.a
+├── libqzip.so -> libqzip.so.2
+├── libqzip.so.2 -> libqzip.so.<version>
+├── libqzip.so.<version>
+├── pkgconfig/qzip.pc
+├── qziplib/
+│   ├── libqzip_vendor_bz2.a
+│   ├── libqzip_vendor_deflate.a
+│   ├── libqzip_vendor_sais.a
+│   └── libqzip_vendor_z.a
+├── static.sha256
+└── tools/
+    ├── quality_order_block
+    ├── complex_model.py
+    ├── quality_model/
+    ├── README_EN.md
+    └── README_ZH.md
+```
+
+On Windows the sampler is named `quality_order_block.exe`. Keep `quality_model/`
+beside `complex_model.py` and use Python 3.9+ to run it.
+
+The ABI 2 runtime names are `libqzip.so.2` on Linux
+and `libqzip.2.dylib` on macOS. Preserve their symbolic links when deploying.
+On Windows, link with `libqzip.dll.a` and deploy `libqzip-2.dll`.
 
 ## 5.2 Use the SDK in your project
 
 Add the extracted SDK root to `CMAKE_PREFIX_PATH`.
-`find_package(Qziplib CONFIG REQUIRED)` uses the unified CMake entry point to
+`find_package(Qziplib 0.1.0 CONFIG REQUIRED)` uses the unified CMake entry point to
 select libraries for the application's **target platform and compiler
 architecture**. For cross-compilation, configure the target toolchain.
 Use a separate build directory for each macOS target architecture.
@@ -552,7 +624,7 @@ Save the following as `CMakeLists.txt` and `main.c`. The C project enables
 cmake_minimum_required(VERSION 3.18)
 project(MyApp LANGUAGES C)
 
-find_package(Qziplib CONFIG REQUIRED)
+find_package(Qziplib 0.1.0 CONFIG REQUIRED)
 add_executable(my_app main.c)
 target_compile_features(my_app PRIVATE c_std_99)
 
@@ -587,7 +659,7 @@ of scope.
 cmake_minimum_required(VERSION 3.18)
 project(MyApp LANGUAGES CXX)
 
-find_package(Qziplib CONFIG REQUIRED)
+find_package(Qziplib 0.1.0 CONFIG REQUIRED)
 add_executable(my_app main.cpp)
 target_compile_features(my_app PRIVATE cxx_std_17)
 
@@ -619,18 +691,18 @@ int main()
 ### 5.2.3 Build and deploy
 
 Extract the SDK archive in the selected example's project root, for example
-with `tar -xzf qziplib-0.0.1.tar.gz`. These commands work for either project.
+with `tar -xzf qziplib-0.1.0.tar.gz`. These commands work for either project.
 The shared build links `Qziplib::Qziplib` by default. Enable the example's
 `MY_APP_QZIPLIB_STATIC` option to link `Qziplib::Static`. Both targets provide
 the include path and their link dependencies.
 
 ```sh
 # Shared Qziplib
-cmake -S . -B build-shared "-DCMAKE_PREFIX_PATH=$PWD/qziplib-0.0.1"
+cmake -S . -B build-shared "-DCMAKE_PREFIX_PATH=$PWD/qziplib-0.1.0"
 cmake --build build-shared
 
 # Static Qziplib
-cmake -S . -B build-static "-DCMAKE_PREFIX_PATH=$PWD/qziplib-0.0.1" -DMY_APP_QZIPLIB_STATIC=ON
+cmake -S . -B build-static "-DCMAKE_PREFIX_PATH=$PWD/qziplib-0.1.0" -DMY_APP_QZIPLIB_STATIC=ON
 cmake --build build-static
 ```
 
@@ -643,7 +715,7 @@ project language and target architecture.
 | amd64 | `-DCMAKE_C_COMPILER=x86_64-w64-mingw32-clang` | `-DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-clang++` |
 | arm64 | `-DCMAKE_C_COMPILER=aarch64-w64-mingw32-clang` | `-DCMAKE_CXX_COMPILER=aarch64-w64-mingw32-clang++` |
 
-For deployment with shared Qziplib, place the matching `libqzip.dll` beside
+For deployment with shared Qziplib, place the matching `libqzip-2.dll` beside
 the executable. The DLL links winpthreads statically. When linking your own
 application with `Qziplib::Static`, you can add `-DCMAKE_EXE_LINKER_FLAGS=-static`
 to link the thread library into the executable as well.
@@ -652,7 +724,7 @@ For pkg-config, set `PKG_CONFIG_PATH` to the directory for the target.
 The following command queries the build flags for Linux amd64.
 
 ```sh
-PKG_CONFIG_PATH="$PWD/qziplib-0.0.1/lib/linux/amd64/pkgconfig" pkg-config --cflags --libs qzip
+PKG_CONFIG_PATH="$PWD/qziplib-0.1.0/lib/linux/amd64/pkgconfig" pkg-config --cflags --libs qzip
 ```
 
 For static linkage, add `--static` to include private dependency flags and
@@ -677,3 +749,13 @@ Calling `Create()`, `Open()`, or `Load()` on an existing wrapper releases
 its old handle first. To keep both handles, use a second wrapper. Handle
 exceptions inside C I/O callbacks and return a status to the SDK.
 [C++ wrapper header](../include/qzip.hpp) · [C and C++ examples](../examples/README.md)
+
+### Parallel FASTQ gzip output
+
+Use `qzip_cache_gzip(cache, NULL, 0, &bound, &error)` on a nonempty, unconsumed
+batch. Provide at least that many bytes on the second call. Only the returned
+length is valid. The C++ equivalent is `Cache::Gzip`. Each call writes a complete
+level-6 gzip member without changing the cache. Workers can use separate caches
+and buffers, then concatenate results in order. Allow one temporary plain batch
+and one compressor per active call, outside the codec context budget.
+Skip empty batches. This API does not change QZ or the streaming path writer.

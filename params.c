@@ -85,7 +85,13 @@ static int params_number(const char *str, uint64_t limit, uint64_t *value)
 static args_t params_init(int mode)
 {
     args_t args = {.mode = mode, .n_thread = 1};
+    uint32_t abi = qzip_abi_version();
 
+    if (abi != QZIPLIB_ABI_VERSION) {
+        fprintf(stderr, "[Error:%s] Qziplib ABI mismatch (headers %u, library %u)\n",
+                __func__, QZIPLIB_ABI_VERSION, (unsigned)abi);
+        exit(EXIT_FAILURE);
+    }
     if (qzip_option_init(&args.options, sizeof(args.options)) != QZIP_OK) {
         fprintf(stderr, "[Error:%s] cannot initialize Qziplib options\n", __func__);
         exit(EXIT_FAILURE);

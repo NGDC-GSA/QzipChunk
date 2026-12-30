@@ -90,8 +90,8 @@ static int merge_check_member(merge_t *merge, qzip_file_t *reader, qzip_error_t 
     }
     else if (strcmp(first->name, info.name) || first->codec != info.codec ||
             first->bwt_chunk_mb != info.bwt_chunk_mb || first->fidelity != info.fidelity ||
-            strcmp(first->reference_name, info.reference_name) ||
-            memcmp(first->reference_md5, info.reference_md5, sizeof(info.reference_md5))) {
+            strcmp(first->refer_name, info.refer_name) ||
+            memcmp(first->refer_md5, info.refer_md5, sizeof(info.refer_md5))) {
             return chunk_error(error, "inconsistent QZ member name or codec settings");
     }
     return 0;

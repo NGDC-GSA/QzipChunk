@@ -1,4 +1,4 @@
-# Qzip 1.1.1 streaming archive
+# QZ streaming archive format 1.1.1
 
 [Simplified Chinese](FORMAT_ZH.md)
 
@@ -13,7 +13,7 @@ header and END. A writer can produce the complete archive on a pipe.
 | Offset | Bytes | Contents |
 | ---: | ---: | --- |
 | 0 | 8 | ASCII `!qzip` followed by three zero bytes |
-| 8 | 4 | Qzip version, currently 1, 1, 1, 0 |
+| 8 | 4 | QZ archive format version, currently 1, 1, 1, 0, independent of the SDK release |
 | 12 | 4 | Codec and BWT chunk size in MiB |
 | 16 | 128 | NUL-terminated FASTQ basename |
 | 144 | 128 | NUL-terminated reference basename |
@@ -22,8 +22,11 @@ header and END. A writer can produce the complete archive on a pipe.
 | 340 | 4 | Modification time |
 | 344 | 680 | Extension space |
 
-The SDK leaves the registry identifier and modification time zero when writing
-a new header. A reader reports `QZIP_FIDELITY_UNKNOWN`. Input fidelity is an
+The registry identifier and modification time default to zero in each new
+member. With `QZIP_ENCODE_TIMESTAMP`, a QZ writer stores the time each
+member starts as unsigned Unix seconds at offset 340. `qzip_get_member_info` exposes
+the registry ID as `refer_id`, the reference basename as `refer_name` and the
+fourth digest (PAC) as `refer_md5`. A reader reports `QZIP_FIDELITY_UNKNOWN`. Input fidelity is an
 encoder policy. Codec configuration and the reference digests must agree
 across the members of an archive.
 
@@ -50,6 +53,12 @@ lengths sum to the 64-bit payload length. FASTQ byte counts include all line
 terminators and each canonical plus line. END has zero payload. Its three
 counters must match the observed DATA records. MORE_MEMBERS promises a
 complete next member. The final END must be followed by physical EOF.
+
+In a reference-coded sequence stream, the byte after the method and four
+32-bit alignment counts specifies the number of coordinate bits above bit 31.
+When the reference length fits in 32 bits, the encoder sets this width to
+zero and omits the upper bits. The decoder clears the coordinate arrays
+before reading the low 32 bits in this case.
 
 ## Independent blocks
 

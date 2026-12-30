@@ -309,6 +309,14 @@ namespace qzip {
             return qzip_cache_bytes(get());
         }
 
+        /*! @brief Query the bound with nullptr, or write one gzip member into caller-owned storage. */
+        Status Gzip(void *buffer, size_t capacity, size_t *size) const noexcept
+        {
+            return Status::Call([&](auto error) {
+                return qzip_cache_gzip(get(), buffer, capacity, size, error);
+            });
+        }
+
         /*!
          * @brief Empty the cache while retaining storage for reuse.
          * @note Invalidates borrowed views; an empty wrapper is harmless.
@@ -746,6 +754,14 @@ namespace qzip {
         {
             return Status::Call([&](auto error) {
                 return qzip_get_member_info(get(), info, error);
+            });
+        }
+
+        /*! @brief Read through END, checking framing and totals without verifying payload checksums. */
+        Status ScanMember() noexcept
+        {
+            return Status::Call([&](auto error) {
+                return qzip_scan_member(get(), error);
             });
         }
 

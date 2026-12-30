@@ -11,8 +11,8 @@
 # <build>/model/default.h from it; edit the fitted text, never the generated header.
 # Platform-specific models use the same schema and can be loaded at runtime.
 #
-# Refit using the original Qzip tools/quality_complex/complex_model.py tool:
-#     python3 complex_model.py --input <input.csv> --dump --feat h1,pd2,pd16,lag16 > <Qziplib>/resource/universal.txt
+# Refit from the Qziplib repository root with
+#     python3 tools/quality_complex/complex_model.py --input samples.csv --dump > model.txt
 
 feature h1 pd2 pd16 lag16
 mean 1.393014214012e+00 8.882747944237e-02 8.941839125164e-03 6.197553858471e-01

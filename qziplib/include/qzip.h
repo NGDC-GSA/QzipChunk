@@ -53,8 +53,8 @@ extern "C" {
 
 /* Release version */
 #define QZIPLIB_VERSION_MAJOR 0
-#define QZIPLIB_VERSION_MINOR 0
-#define QZIPLIB_VERSION_STAGE 1
+#define QZIPLIB_VERSION_MINOR 1
+#define QZIPLIB_VERSION_STAGE 0
 #define QZIPLIB_STRINGIFY_IMPL(value) #value
 #define QZIPLIB_STRINGIFY(value) QZIPLIB_STRINGIFY_IMPL(value)
 #define QZIPLIB_VERSION_STRING                                  \
@@ -64,7 +64,7 @@ extern "C" {
 
 
 /** @brief C ABI compatibility number, independent of the release version. */
-#define QZIPLIB_ABI_VERSION 1u
+#define QZIPLIB_ABI_VERSION 2u
 
 /*!
  * @brief Get the SDK release version of the linked library.
@@ -80,11 +80,11 @@ QZIP_API const char *qzip_version(void);
 QZIP_API uint32_t qzip_abi_version(void);
 
 
-/* Sized descriptor contract (ABI 1).
- * Initialize with sizeof the caller's allocation. The library reads/writes only its known
- * prefix, preserves struct_size and leaves unknown trailing bytes untouched. Older required
- * prefixes remain supported; newly appended optional input fields use documented defaults.
- * A void initializer leaves NULL, undersized or >UINT32_MAX destinations untouched.
+/* Sized descriptor contract (ABI 2).
+ * Pass sizeof the caller's allocation. It must hold the full public type and fit in uint32_t.
+ * Valid initializers preserve the declared size and leave any extra trailing bytes untouched.
+ * Invalid sizes clear struct_size when the supplied storage holds at least that field.
+ * NULL and storage smaller than the size field are left untouched.
  */
 
 /*!
@@ -129,7 +129,7 @@ typedef struct qzip_error {
  *
  * @param[out] error Destination diagnostic structure; NULL is permitted.
  * @param[in] struct_size Allocated destination size; pass sizeof(*error).
- * @note NULL or undersized destinations are left unchanged.
+ * @note The ABI 2 sized descriptor contract applies.
  */
 QZIP_API void qzip_error_init(qzip_error_t *error, size_t struct_size);
 
@@ -240,6 +240,11 @@ typedef struct qzip_record {
 
 /* Compression options and limits */
 
+/** @brief Collect optional encoding diagnostics for qzip_block_get_info. */
+#define QZIP_ENCODE_STATS 1u
+/** @brief Set the current Unix time when a QZ writer starts each member. */
+#define QZIP_ENCODE_TIMESTAMP 2u
+
 /*!
  * @brief Encoder configuration, decoder resources and resource limits.
  * @note Initialize with qzip_option_init, then assign the desired public fields before creating a context/file.
@@ -247,7 +252,7 @@ typedef struct qzip_record {
  *     does not retain them. Caches copy fidelity/limits without retaining resources. Encoder settings are checked
  *     when opening a QZ writer or encoding a block; decoding uses codec/BWT settings from compressed metadata.
  * @note thread_count configures only compress_file, decompress_file and verify_file. Other APIs remain synchronous
- *     on the calling thread. Zero selects one worker for compatibility with older zeroed extension storage.
+ *     on the calling thread. Zero selects one worker.
  * @note memory_limit_bytes bounds each codec/reference workspace rather than total process memory. Cache, serialized
  *     output and private third-party allocations have separate lifetimes and limits.
  */
@@ -263,7 +268,8 @@ typedef struct qzip_option {
     qzip_refer_t *reference; /**< Borrowed reference resource, or NULL; retained on context/file creation. */
     qzip_model_t *model;         /**< Borrowed quality model, or NULL for the embedded model. */
     uint64_t thread_count;       /**< Whole-file codec workers: 1..256; default 1; zero also selects 1. */
-    uint64_t reserved[7];        /**< Reserved extension storage; keep zero. */
+    uint64_t encode_flags;       /**< QZIP_ENCODE_STATS and/or QZIP_ENCODE_TIMESTAMP. Default zero. */
+    uint64_t reserved[6];        /**< Reserved extension storage; keep zero. */
 } qzip_option_t;
 
 /*!
@@ -271,7 +277,7 @@ typedef struct qzip_option {
  *
  * @param[out] options Caller-owned options structure.
  * @param[in] struct_size Allocated destination size; pass sizeof(*options).
- * @return QZIP_OK on success, or QZIP_EINVAL for a NULL or undersized destination.
+ * @return QZIP_OK on success, or QZIP_EINVAL for a NULL destination or invalid size.
  * @note Defaults: BWT, strict fidelity, 32 MiB BWT chunks, 64 MiB target blocks, 256 MiB maximum blocks,
  *     8 MiB maximum records and a 512 MiB workspace budget per codec context. Whole-file thread_count defaults to 1.
  */
@@ -345,7 +351,7 @@ typedef struct qzip_io {
  *
  * @param[out] io Caller-owned descriptor; NULL is permitted.
  * @param[in] struct_size Allocated destination size; pass sizeof(*io).
- * @note Fill the callbacks and user_data after initialization; NULL or undersized destinations are unchanged.
+ * @note Fill the callbacks and user_data after successful initialization.
  */
 QZIP_API void qzip_io_init(qzip_io_t *io, size_t struct_size);
 
@@ -422,6 +428,20 @@ QZIP_API uint64_t qzip_cache_count(const qzip_cache_t *cache);
  * @return Canonical FASTQ bytes, including the four line endings, or zero for NULL.
  */
 QZIP_API uint64_t qzip_cache_bytes(const qzip_cache_t *cache);
+
+/*!
+ * @brief Serialize one nonempty FASTQ cache as one independent level-6 gzip member.
+ * @param[in] cache Borrowed, unconsumed batch. Its records are unchanged.
+ * @param[out] buffer Caller-owned storage, disjoint from the cache, or NULL to query a bound.
+ * @param[in] capacity Writable bytes. Supply at least the queried bound.
+ * @param[out] size Upper bound on query or QZIP_ELIMIT, actual member size on success.
+ * @param[out] error Optional initialized diagnostics.
+ * @return QZIP_OK on query/success, QZIP_ELIMIT for short storage, or another negative status.
+ * @note The call uses a temporary plain buffer of qzip_cache_bytes(cache) bytes and a
+ *     private compressor. No pointer is retained. Concatenate results in record order.
+ */
+QZIP_API qzip_status_t qzip_cache_gzip(
+    const qzip_cache_t *cache, void *buffer, size_t capacity, size_t *size, qzip_error_t *error);
 
 /*!
  * @brief Empty a record cache while retaining allocated storage for reuse.
@@ -518,9 +538,30 @@ QZIP_API void qzip_fastq_abort(qzip_fastq_t *file);
  * @{
  */
 
+/*! @brief One read-name field as reported by the QZ encoder. */
+typedef struct qzip_name_field {
+    uint32_t method;        /**< QZ name field encoding method ID. */
+    uint32_t encoded_bytes; /**< Field payload length, excluding the name stream directory. */
+} qzip_name_field_t;
+
+/*!
+ * @brief Optional per-block diagnostics. Stream arrays are indexed by QZIP_STREAM_*.
+ * @note The block owns name_fields until it is cleared, replaced or destroyed. Reusing the
+ *     cache or context does not invalidate the array.
+ */
+typedef struct qzip_encode_stats {
+    uint32_t original_bytes[3];           /**< Encoder input bytes per stream, including line breaks. */
+    uint32_t encoded_bytes[3];            /**< Compressed bytes per stream. */
+    uint32_t quality_method;              /**< 1 constant, 2 RLE/Huffman, 3 PPM, 4 range coding. */
+    uint32_t ppm_order;                   /**< Selected order for PPM, zero otherwise. */
+    float map_ratio;                      /**< Aligned fraction for reference coding, -1 otherwise. */
+    uint32_t name_field_count;            /**< Number of entries in name_fields. */
+    const qzip_name_field_t *name_fields; /**< Read-only, in encoding order. */
+} qzip_encode_stats_t;
+
 /*!
  * @brief Metadata for an independent compressed block.
- * @note Initialize before qzip_block_get_info.
+ * @note Initialize with qzip_block_info_init using the full structure size, even when stats are disabled.
  */
 typedef struct qzip_block_info {
     uint32_t struct_size;      /**< Initialized structure size in bytes. */
@@ -530,7 +571,8 @@ typedef struct qzip_block_info {
     uint64_t record_count;     /**< Number of FASTQ records in the block. */
     uint64_t decoded_bytes;    /**< FASTQ byte count including LF; zero when legacy data lacks an exact count. */
     uint64_t encoded_bytes;    /**< Legacy 512-byte block header plus three compressed payloads. */
-    uint8_t reference_md5[16]; /**< Packed-reference identity for the reference codec; otherwise zero. */
+    uint8_t refer_md5[16];     /**< MD5 of the packed reference (.pac) for the reference codec, otherwise zero. */
+    qzip_encode_stats_t stats; /**< Zero if disabled or loaded from disk. Only name_fields is borrowed. */
 } qzip_block_info_t;
 
 /*!
@@ -552,7 +594,7 @@ typedef struct qzip_verify_report {
  *
  * @param[out] info Destination structure; NULL is permitted.
  * @param[in] struct_size Allocated destination size; pass sizeof(*info).
- * @note NULL or undersized destinations are left unchanged.
+ * @note The ABI 2 sized descriptor contract applies.
  */
 QZIP_API void qzip_block_info_init(qzip_block_info_t *info, size_t struct_size);
 
@@ -561,7 +603,7 @@ QZIP_API void qzip_block_info_init(qzip_block_info_t *info, size_t struct_size);
  *
  * @param[out] report Destination structure; NULL is permitted.
  * @param[in] struct_size Allocated destination size; pass sizeof(*report).
- * @note NULL or undersized destinations are left unchanged.
+ * @note The ABI 2 sized descriptor contract applies.
  */
 QZIP_API void qzip_verify_report_init(qzip_verify_report_t *report, size_t struct_size);
 
@@ -714,7 +756,8 @@ QZIP_API void qzip_ctx_destroy(qzip_ctx_t *ctx);
  * @param[in,out] out Block created by qzip_block_create. Success replaces its contents and invalidates views.
  * @param[out] error Optional initialized diagnostics.
  * @return QZIP_OK on success or a negative status on failure. Failure preserves the previous output block.
- * @note The block owns its bytes independently of the context and cache. Finish all readers before reuse.
+ * @note With QZIP_ENCODE_STATS set on the context, use qzip_block_get_info to access stats.
+ *     The block owns its bytes independently of the context and cache. Finish all readers before reuse.
  */
 QZIP_API qzip_status_t qzip_block_compress(
     qzip_ctx_t *ctx, qzip_cache_t *cache, qzip_block_t *out, qzip_error_t *error);
@@ -845,20 +888,28 @@ QZIP_API qzip_status_t qzip_refer_build(const char *fasta_path, const qzip_optio
 
 /*!
  * @brief Metadata for the current QZ archive member.
- * @note Initialize before qzip_get_member_info. Legacy byte counts may be approximate; fidelity can be
- * QZIP_FIDELITY_UNKNOWN when no fidelity declaration exists.
+ * @note Initialize with qzip_member_info_init before qzip_get_member_info.
+ * Readers report QZIP_FIDELITY_UNKNOWN when no fidelity declaration exists.
  */
 typedef struct qzip_member_info {
     uint32_t struct_size;      /**< Initialized structure size in bytes. */
     uint32_t codec;            /**< QZIP_CODEC_* of this member. */
     uint32_t bwt_chunk_mb;     /**< BWT chunk size of this member. */
     uint32_t fidelity;         /**< STRICT, NORMALIZE or QZIP_FIDELITY_UNKNOWN for legacy data. */
+
     uint64_t member_index;     /**< Zero-based archive member index. */
     uint64_t block_count;      /**< DATA blocks processed so far; final after a checked or written END. */
     uint64_t decoded_bytes;    /**< Reconstructed FASTQ bytes processed so far; final at member end. */
+    uint64_t payload_bytes;    /**< DATA payload processed so far, excluding all headers. */
+
     char name[128];            /**< NUL-terminated member name, at most 127 bytes. */
-    char reference_name[128];  /**< NUL-terminated reference name metadata. */
-    uint8_t reference_md5[16]; /**< Packed-reference identity for reference-coded members. */
+    uint8_t version[4];        /**< Four version bytes from the member header. */
+    uint32_t modify_time;      /**< Member timestamp in Unix seconds, zero if unspecified. */
+
+    /* Reference information */
+    uint32_t refer_id;         /**< Reference registry ID from the member header, zero if unspecified. */
+    char refer_name[128];      /**< NUL-terminated reference basename stored in the member header. */
+    uint8_t refer_md5[16];     /**< MD5 of the packed reference (.pac) used for decoding. */
 } qzip_member_info_t;
 
 /*!
@@ -866,7 +917,7 @@ typedef struct qzip_member_info {
  *
  * @param[out] info Destination structure; NULL is permitted.
  * @param[in] struct_size Allocated destination size; pass sizeof(*info).
- * @note NULL or undersized destinations are left unchanged.
+ * @note The ABI 2 sized descriptor contract applies.
  */
 QZIP_API void qzip_member_info_init(qzip_member_info_t *info, size_t struct_size);
 
@@ -879,7 +930,7 @@ QZIP_API void qzip_member_info_init(qzip_member_info_t *info, size_t struct_size
  * @param[out] out Required destination; NULL on failure and an owned file handle on success.
  * @param[out] error Initialized caller-owned diagnostics, or NULL to omit details; meaningful on failure.
  * @return QZIP_OK on success; a negative QZIP_E* status on failure.
- * @note Opens member zero and retains supplied resources. Select one byte/record/batch/block access mode per member.
+ * @note Opens member zero and retains supplied resources. Choose one access mode per member, including a scan.
  *     Close or abort consumes the handle.
  */
 QZIP_API qzip_status_t qzip_qzip_open(
@@ -1025,6 +1076,15 @@ QZIP_API qzip_status_t qzip_write_block(qzip_file_t *file, const qzip_block_t *b
 QZIP_API qzip_status_t qzip_get_member_info(const qzip_file_t *file, qzip_member_info_t *info, qzip_error_t *error);
 
 /*!
+ * @brief Consume a fresh member through END with bounded sequential reads.
+ * @return QZIP_OK at a structurally consistent END or a negative status on failure.
+ * @note Checks DATA framing, truncation and END totals. Skips payload checksums and decoding.
+ *     Query qzip_get_member_info for final totals, then call
+ *     qzip_next_member to validate the archive boundary. Use qzip_verify_stream on a fresh reader for integrity.
+ */
+QZIP_API qzip_status_t qzip_scan_member(qzip_file_t *file, qzip_error_t *error);
+
+/*!
  * @brief Advance a reader after consuming its current member.
  *
  * @param[in,out] file Reader whose current member has no unread bytes, records or blocks.
@@ -1044,7 +1104,7 @@ QZIP_API qzip_status_t qzip_next_member(qzip_file_t *file, qzip_error_t *error);
  * @param[out] error Initialized caller-owned diagnostics, or NULL to omit details; meaningful on failure.
  * @return QZIP_OK on success; a negative QZIP_E* status on failure.
  * @note Call qzip_end_member before beginning subsequent members. All members use the file codec/reference
- *     configuration.
+ *     configuration. QZIP_ENCODE_TIMESTAMP records the current time once per member.
  */
 QZIP_API qzip_status_t qzip_begin_member(qzip_file_t *file, const char *name, qzip_error_t *error);
 

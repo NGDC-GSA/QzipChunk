@@ -11,14 +11,14 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 # The unified SDK probes the compiler target. Never guess its CPU from the
 # build host or let a cross-compilation sysroot redirect this package lookup.
 set(Qziplib_DIR "${CMAKE_CURRENT_SOURCE_DIR}/qziplib/lib/cmake/Qziplib")
-find_package(Qziplib CONFIG REQUIRED NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+find_package(Qziplib 0.1.0 CONFIG REQUIRED NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
 find_package(Threads REQUIRED)
 get_target_property(qzip_archive Qziplib::Static IMPORTED_LOCATION_RELEASE)
 get_filename_component(qzip_libdir "${qzip_archive}" DIRECTORY)
 get_filename_component(qzip_arch "${qzip_libdir}" NAME)
 get_filename_component(qzip_platform_dir "${qzip_libdir}" DIRECTORY)
 get_filename_component(qzip_platform "${qzip_platform_dir}" NAME)
-message(STATUS "QzipChunk target: ${CMAKE_SYSTEM_NAME}/${qzip_arch} using ${qzip_archive}")
+message(STATUS "QzipChunk target: ${CMAKE_SYSTEM_NAME}/${qzip_arch} using Qziplib ${Qziplib_VERSION} (${qzip_archive})")
 
 # Apply the same SDK and thread runtime to the CLI and test programs.
 add_library(qchunk_sdk INTERFACE)

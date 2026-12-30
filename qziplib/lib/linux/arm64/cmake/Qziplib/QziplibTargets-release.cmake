@@ -8,12 +8,12 @@ set(CMAKE_IMPORT_FILE_VERSION 1)
 # Import target "Qziplib::Qziplib" for configuration "Release"
 set_property(TARGET Qziplib::Qziplib APPEND PROPERTY IMPORTED_CONFIGURATIONS RELEASE)
 set_target_properties(Qziplib::Qziplib PROPERTIES
-  IMPORTED_LOCATION_RELEASE "${_IMPORT_PREFIX}/lib/linux/arm64/libqzip.so.0.0.1"
-  IMPORTED_SONAME_RELEASE "libqzip.so.1"
+  IMPORTED_LOCATION_RELEASE "${_IMPORT_PREFIX}/lib/linux/arm64/libqzip.so.0.1.0"
+  IMPORTED_SONAME_RELEASE "libqzip.so.2"
   )
 
-list(APPEND _cmake_import_check_targets Qziplib::Qziplib )
-list(APPEND _cmake_import_check_files_for_Qziplib::Qziplib "${_IMPORT_PREFIX}/lib/linux/arm64/libqzip.so.0.0.1" )
+list(APPEND _IMPORT_CHECK_TARGETS Qziplib::Qziplib )
+list(APPEND _IMPORT_CHECK_FILES_FOR_Qziplib::Qziplib "${_IMPORT_PREFIX}/lib/linux/arm64/libqzip.so.0.1.0" )
 
 # Import target "Qziplib::Static" for configuration "Release"
 set_property(TARGET Qziplib::Static APPEND PROPERTY IMPORTED_CONFIGURATIONS RELEASE)
@@ -22,8 +22,8 @@ set_target_properties(Qziplib::Static PROPERTIES
   IMPORTED_LOCATION_RELEASE "${_IMPORT_PREFIX}/lib/linux/arm64/libqzip.a"
   )
 
-list(APPEND _cmake_import_check_targets Qziplib::Static )
-list(APPEND _cmake_import_check_files_for_Qziplib::Static "${_IMPORT_PREFIX}/lib/linux/arm64/libqzip.a" )
+list(APPEND _IMPORT_CHECK_TARGETS Qziplib::Static )
+list(APPEND _IMPORT_CHECK_FILES_FOR_Qziplib::Static "${_IMPORT_PREFIX}/lib/linux/arm64/libqzip.a" )
 
 # Commands beyond this point should not need to know the version.
 set(CMAKE_IMPORT_FILE_VERSION)
