@@ -15,6 +15,7 @@
 /*! @typedef merge_t
   @abstract Only the expected file is opened. Later arrivals stay on disk.
   @field first   Original member configuration, also used by the final writer.
+  @field ctx     Keep verification limits in sync with the reader for blocks over 256 MiB.
   @field block   DATA retained until all checks on this file have succeeded.
   @field probe   Separate scratch block for checking END without invalidating DATA.
  */
@@ -22,6 +23,7 @@ typedef struct {
     const args_t *args;
     char prefix[MEMBER_SIZE];
     qzip_member_info_t first;
+    qzip_ctx_t *ctx;
     qzip_block_t *block;
     qzip_block_t *probe;
     output_t out;
@@ -114,6 +116,10 @@ static int merge_read(merge_t *merge, const char *path, int *terminal, qzip_erro
     status = qzip_read_block(reader, merge->block, error);
     *terminal = status == QZIP_EOF;
     if (status == QZIP_OK) {
+        /* ABI 3 reads and writes compressed streams without checking their MD5s. */
+        if (qzip_block_verify(merge->ctx, merge->block, NULL, QZIP_VERIFY_COMPRESSED, NULL, error) != QZIP_OK)
+            goto fail;
+
         /* A read returning EOF clears its destination. Never probe on block. */
         status = qzip_read_block(reader, merge->probe, error);
         if (status == QZIP_OK) {
@@ -146,6 +152,7 @@ int chunk_merge(const args_t *args, qzip_error_t *error)
 
     merge.args = args;
     if (chunk_check_new(args->output, error) ||
+        qzip_ctx_create(&args->options, &merge.ctx, error) != QZIP_OK ||
         qzip_block_create(&merge.block, error) != QZIP_OK ||
         qzip_block_create(&merge.probe, error) != QZIP_OK)
         goto cleanup;
@@ -194,5 +201,6 @@ cleanup:
     output_destroy(&merge.out);
     qzip_block_destroy(merge.probe);
     qzip_block_destroy(merge.block);
+    qzip_ctx_destroy(merge.ctx);
     return result;
 }

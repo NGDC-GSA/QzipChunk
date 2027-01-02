@@ -327,12 +327,10 @@ class Protocol(Case):
         self.encode()
         data = self.part(1).read_bytes()
         end = self.part(2).read_bytes()
-        damaged = bytearray(data)
-        damaged[HEADER + END] ^= 1
         extra_member = bytearray(data)
         extra_member[-END + 144] = 3
         two_blocks = data[:-END] + data[HEADER:-END] + data[-END:]
-        for bad in (b"", data[:8], data[:-1], data[:-END], data + b"tail", damaged,
+        for bad in (b"", data[:8], data[:-1], data[:-END], data + b"tail",
                     data[:-END] + end[-END:], two_blocks, extra_member + end, end + b"x"):
             self.deliver(1, bad)
             self.assertIn(b"run-1-00001.qz", self.merge(success=False))
@@ -346,6 +344,30 @@ class Protocol(Case):
             self.assertIn(b"run-1-00002.qz", self.merge(success=False))
             self.assertFalse(self.output.exists())
             self.no_temp()
+
+    def test_compressed_checksums(self):
+        self.encode(binary=cli.fault)
+        for i in range(1, 5):
+            self.deliver(i)
+        # Corrupt the second chunk after a valid first block. Keep the terminal
+        # available so a missing checksum check fails the test without waiting.
+        data = self.part(2).read_bytes()
+        # QZ 1.1.1 DATA starts with a 512-byte header containing three stream MD5s.
+        for offset in (48, 64, 80, END):
+            with self.subTest(offset=offset):
+                self.output = self.root / f"damaged-{offset}.qz"
+                damaged = bytearray(data)
+                damaged[HEADER + offset] ^= 1
+                self.deliver(2, damaged)
+                message = self.merge(success=False)
+                self.assertIn(b"run-1-00002.qz", message)
+                self.assertIn(b"MD5", message)
+                self.assertFalse(self.output.exists())
+                self.no_temp()
+        self.output = self.root / "result.qz"
+        self.deliver(2)
+        self.merge()
+        self.check_result(3)
 
     def test_receive_out_of_order(self):
         self.encode(binary=cli.fault)
@@ -475,6 +497,19 @@ class Faults(Case):
 
 
 class Boundaries(Case):
+    def test_merge_above_sdk_default_limit(self):
+        # The final record takes a 256 MiB batch two bytes past the SDK default.
+        length = 128 * 1024 - 10
+        lines = b"A" * length + b"\n+\n" + b"J" * length + b"\n"
+        with gzip.open(self.source, "wb", compresslevel=1) as stream:
+            for i in range(1024):
+                stream.write(b"@read:%09d" % i + (b"xx" if i == 1023 else b"") + b"\n" + lines)
+        self.encode("-b", "256", "-c", "bit2")
+        manifest = self.check_manifest([1024])
+        self.assertEqual(manifest["blocks"][0]["fastq_bytes"], 256 * MB + 2)
+        self.merge(self.send)
+        self.assertEqual(self.output.read_bytes(), self.part(1).read_bytes())
+
     def test_complete_records(self):
         n = 32 * MB // 256
         with gzip.open(self.source, "wb", compresslevel=1) as stream:
