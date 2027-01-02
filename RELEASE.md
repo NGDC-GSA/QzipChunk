@@ -24,6 +24,28 @@ manifest verifier.
 
 Linux packages through v0.1.1 require glibc 2.38 or later at runtime.
 
+## QzipChunk v0.1.3 (2027-01-02)
+
+### Qziplib SDK upgrade
+
+- QzipChunk now bundles Qziplib 0.1.2 (C ABI 3). CMake requires at least
+  version 0.1.2. Rebuild from source in a fresh build directory with matching
+  headers and libraries. Existing QZ 1.1.1 archives and chunks need no conversion.
+- Windows package checks now reject a runtime dependency on `libqzip-3.dll`
+  to keep Qziplib statically linked.
+
+### Merge integrity checks
+
+- ABI 3 separates block I/O from MD5 verification. Before appending each DATA
+  block, `qchunk merge` calls `qzip_block_verify` with `QZIP_VERIFY_COMPRESSED`
+  to check the name, sequence, and quality streams without decoding them.
+  A mismatch stops the merge, identifies the affected chunk, and removes
+  the temporary output.
+- Verification uses the reader's configured limits so valid blocks larger
+  than the SDK default of 256 MiB still merge successfully.
+- New regression tests cover damaged payloads, changes to each of the three
+  compressed stream digests, and a block that exceeds 256 MiB by two bytes.
+
 ## QzipChunk v0.1.2 (2026-12-30)
 
 ### Linux builds

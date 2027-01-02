@@ -4,7 +4,7 @@ QzipChunk
 A command-line tool for streaming FASTQ compression and QZ archive assembly.
 
 **PROGRAM:** QzipChunk (`qchunk`)<br>
-**VERSION:** 0.1.2<br>
+**VERSION:** 0.1.3<br>
 **PLATFORMS:** Linux / macOS / Windows<br>
 **ARCHITECTURES:** x86_64 (amd64) / arm64<br>
 **AUTHOR:** Xiaolong Zhang · <xiaolongzhang2015@163.com>
@@ -132,14 +132,14 @@ gzip -dc reads.fastq.gz | cmp - restored-reads/reads.fastq
 
 ## 3.1 Requirements
 
-Use CMake 3.16 or later, a C99 compiler, POSIX threads, and the bundled
-Qziplib 0.1.0 SDK (C ABI 2) in `qziplib/`. CMake detects the compiler target
+QzipChunk v0.1.3 uses CMake 3.16 or later, a C99 compiler, POSIX threads, and
+the bundled Qziplib 0.1.2 SDK (C ABI 3) in `qziplib/`. CMake detects the compiler target
 and prints the SDK version and static library path. Qziplib and its compression
 dependencies are linked statically. No separate Qziplib build or OpenSSL
 installation is required.
 
-When upgrading from Qziplib 0.0.1, use a fresh build directory to recompile
-and relink with matching ABI 2 headers and libraries. Both `encode` and
+When upgrading from an earlier ABI, use a fresh build directory to recompile
+and relink with matching ABI 3 headers and libraries. Both `encode` and
 `merge` stop if the SDK headers and linked library report different ABI
 versions. Existing QZ 1.1.1 archives and numbered chunks need no conversion.
 
@@ -360,7 +360,12 @@ one END block with the combined totals.
 chunk, must match the first chunk's member name, codec settings, reference ID,
 reference name, and reference MD5 digest. Timestamps may differ.
 
-`merge` checks compressed data checksums, END totals, and physical end of file.
+Qziplib ABI 3 separates block I/O from checksum verification. Before appending
+each DATA block, `merge` explicitly verifies the MD5 digests of the compressed
+name, sequence, and quality streams without decoding them. Verification uses
+the same size limits as the reader, including for blocks larger than 256 MiB.
+
+`merge` also checks END totals and the physical end of each file.
 It rejects truncated files, extra DATA blocks or members, trailing bytes, and
 conflicting transfer prefixes. The final archive appears only after `merge`
 reaches a valid terminal chunk in sequence.
