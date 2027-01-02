@@ -70,7 +70,7 @@ class BinaryTests(unittest.TestCase):
         patterns = {
             "linux": "libqzip.so.*.*.*",
             "macos": "libqzip.*.*.*.dylib",
-            "windows": "libqzip-2.dll",
+            "windows": "libqzip-3.dll",
         }
         for system, pattern in patterns.items():
             for arch, other in (("amd64", "arm64"), ("arm64", "amd64")):
@@ -93,7 +93,7 @@ class BinaryTests(unittest.TestCase):
             ):
                 _check_linux_static(Path("qchunk"))
 
-        for dll in ("LibQzip.DLL", "LibQzip-2.DLL"):
+        for dll in ("LibQzip.DLL", "LibQzip-2.DLL", "LibQzip-3.DLL"):
             with (
                 self.subTest(dll=dll),
                 patch("subprocess.check_output", return_value=f"  Name: {dll}"),

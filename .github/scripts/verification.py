@@ -28,6 +28,7 @@ MACHINE_IDS = {
 FORBIDDEN_DLLS = {
     "libqzip.dll",
     "libqzip-2.dll",
+    "libqzip-3.dll",
     "libwinpthread-1.dll",
     "libc++.dll",
     "libunwind.dll",
