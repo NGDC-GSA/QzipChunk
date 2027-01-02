@@ -309,7 +309,13 @@ namespace qzip {
             return qzip_cache_bytes(get());
         }
 
-        /*! @brief Query the bound with nullptr, or write one gzip member into caller-owned storage. */
+        /*!
+         * @brief Serialize a nonempty FASTQ batch as one gzip member or query the required capacity.
+         * @param[out] buffer Caller-owned storage separate from the cache, or nullptr to query an upper bound.
+         * @param[in] capacity Writable bytes in @p buffer.
+         * @param[out] size Upper bound on query or QZIP_ELIMIT, actual member size after compression.
+         * @return Operation status, including QZIP_ELIMIT for insufficient capacity.
+         */
         Status Gzip(void *buffer, size_t capacity, size_t *size) const noexcept
         {
             return Status::Call([&](auto error) {
@@ -333,7 +339,10 @@ namespace qzip {
      */
     class Block : public internal::Handle<qzip_block_t, qzip_block_destroy> {
     public:
-        /// Create an empty reusable block, releasing any prior storage.
+        /*!
+         * @brief Create an empty reusable block, releasing any prior storage.
+         * @return Operation status. Failure leaves this wrapper empty.
+         */
         Status Create() noexcept
         {
             auto out = Prepare();
@@ -342,7 +351,12 @@ namespace qzip {
             });
         }
 
-        /// Reserve space for the DATA header and payload.
+        /*!
+         * @brief Reserve storage without changing the encoded contents.
+         * @param[in] capacity Minimum bytes for the DATA header and payload together.
+         * @return Operation status.
+         * @note Growing the buffer invalidates borrowed views.
+         */
         Status Reserve(size_t capacity) noexcept
         {
             return Status::Call([&](auto error) {
@@ -350,20 +364,23 @@ namespace qzip {
             });
         }
 
-        /// Discard the current contents while retaining capacity.
+        /*!
+         * @brief Discard the encoded contents and invalidate borrowed views while retaining capacity.
+         */
         void Clear() noexcept
         {
             qzip_block_clear(get());
         }
 
         /*!
-         * @brief Validate and copy a serialized single-block Qzip archive into this owner.
+         * @brief Check framing and copy a serialized single-block Qzip archive into this owner.
          *
          * @param[in] data Borrowed frame bytes.
          * @param[in] size Exact frame size in bytes.
          * @param[in] limits Resource limits, or nullptr for defaults.
          * @return Operation status.
          * @note Requires a created block. Failure preserves its prior contents.
+         *     Verify or decompress the block to check its payload.
          */
         Status Parse(const void *data, size_t size, const qzip_option_t *limits = nullptr) noexcept
         {
@@ -400,7 +417,13 @@ namespace qzip {
             });
         }
 
-        /// Borrow an encoded field stream until the block is modified or destroyed.
+        /*!
+         * @brief Borrow the compressed payload of one field stream.
+         * @param[in] stream One of QZIP_STREAM_NAME, QZIP_STREAM_SEQUENCE or QZIP_STREAM_QUALITY.
+         * @param[out] data Read-only bytes valid until the block is modified or destroyed.
+         * @param[out] size Payload length in bytes, excluding the DATA header.
+         * @return Operation status.
+         */
         Status GetStream(uint32_t stream, const uint8_t **data, size_t *size) const noexcept
         {
             return Status::Call([&](auto error) {
@@ -457,12 +480,12 @@ namespace qzip {
         }
 
         /*!
-         * @brief Decode and verify a block into a replacement record cache.
+         * @brief Decode a compressed block directly into an existing cache and verify its contents.
          *
          * @param[in] input Source compressed block.
          * @param[in,out] output Required, already-created destination cache.
          * @return Operation status.
-         * @note The destination changes only on success; its prior records survive failures.
+         * @note Borrowed views of @p output expire on entry. Failure clears the records while retaining capacity.
          */
         Status Decompress(const Block &input, Cache *output) noexcept
         {
@@ -475,15 +498,18 @@ namespace qzip {
          * @brief Check block structure and requested integrity levels.
          *
          * @param[in] input Source compressed block.
+         * @param[in,out] cache Created cache required for QZIP_VERIFY_DECODED, otherwise untouched and may be nullptr.
          * @param[in] flags Nonzero bitwise OR of QZIP_VERIFY_* checks.
-         * @param[in,out] report Initialized accumulating report, or nullptr.
+         * @param[in,out] report Initialized report accumulating successful checks, or nullptr.
          * @return Operation status.
+         * @note QZIP_VERIFY_DECODED invalidates borrowed cache views on entry. Success leaves readable records.
+         *     Failure clears the records while retaining capacity.
          * @note Decoded reference blocks require a matching reference retained by this context.
          */
-        Status Verify(const Block &input, uint32_t flags, qzip_verify_report_t *report = nullptr) noexcept
+        Status Verify(const Block &input, Cache *cache, uint32_t flags, qzip_verify_report_t *report = nullptr) noexcept
         {
             return Status::Call([&](auto error) {
-                return qzip_block_verify(get(), input.get(), flags, report, error);
+                return qzip_block_verify(get(), input.get(), cache ? cache->get() : nullptr, flags, report, error);
             });
         }
     };
@@ -610,7 +636,14 @@ namespace qzip {
             });
         }
 
-        /// Borrow a stdio stream. The caller retains ownership through Close or Abort.
+        /*!
+         * @brief Open a QZ archive at the current position of a borrowed binary stream.
+         * @param[in] stream Open FILE compatible with the requested mode.
+         * @param[in] mode Exactly "rb" or "wb".
+         * @param[in] options Codec settings and limits, or nullptr for defaults.
+         * @return Operation status.
+         * @note Keep @p stream open until Close or Abort. The caller remains responsible for fclose.
+         */
         Status OpenFP(FILE *stream, const char *mode, const qzip_option_t *options = nullptr) noexcept
         {
             auto out = Prepare();
@@ -619,7 +652,13 @@ namespace qzip {
             });
         }
 
-        /// Verify all members of a freshly opened reader through physical EOF.
+        /*!
+         * @brief Verify all members of a freshly opened reader through physical EOF.
+         * @param[in] flags Nonzero combination of QZIP_VERIFY_* checks.
+         * @param[out] report Initialized report receiving totals for this call, or nullptr.
+         * @return Operation status. On failure, the report counts the verified prefix.
+         * @note Verification consumes the input and leaves the reader open.
+         */
         Status Verify(uint32_t flags, qzip_verify_report_t *report = nullptr) noexcept
         {
             return Status::Call([&](auto error) {
@@ -721,7 +760,8 @@ namespace qzip {
          *
          * @param[out] block Required, already-created destination block.
          * @return Operation status; QZIP_EOF at member end.
-         * @note Selects block mode. EOF and failures leave the destination empty with its capacity retained.
+         * @note Checks framing and limits only. EOF and failures leave the destination empty with capacity retained.
+         *     Use Context::Verify or Context::Decompress to check payload integrity.
          */
         Status ReadBlock(Block *block) noexcept
         {
@@ -735,7 +775,8 @@ namespace qzip {
          *
          * @param[in] block Borrowed compressed block compatible with the member codec/reference.
          * @return Operation status.
-         * @note Selects block mode and validates compressed checksums; final success requires Finish/Close.
+         * @note Checks structure and member compatibility. Verify externally supplied blocks first.
+         *     Payload checksums are copied unchanged. Final success requires Finish/Close.
          */
         Status WriteBlock(const Block &block) noexcept
         {
@@ -757,7 +798,11 @@ namespace qzip {
             });
         }
 
-        /*! @brief Read through END, checking framing and totals without verifying payload checksums. */
+        /*!
+         * @brief Scan a member from its start through END and check its framing and totals.
+         * @return Operation status.
+         * @note Skips payload checksums and decoding. Use NextMember to advance after success.
+         */
         Status ScanMember() noexcept
         {
             return Status::Call([&](auto error) {

@@ -44,8 +44,7 @@ int main()
 
         // Parse copies the frame; the parsed block owns its compressed bytes.
         Require(parsed.Parse(frame.data(), frame_size, &options.get()));
-        Require(ctx.Verify(parsed, QZIP_VERIFY_COMPRESSED | QZIP_VERIFY_DECODED));
-        Require(ctx.Decompress(parsed, &output));
+        Require(ctx.Verify(parsed, &output, QZIP_VERIFY_DECODED));
 
         qzip_record_t record{};
         Require(output.Get(0, &record));

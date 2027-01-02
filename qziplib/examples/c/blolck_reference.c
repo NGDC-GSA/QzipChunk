@@ -70,9 +70,7 @@ int main(int argc, char **argv)
     if (status == QZIP_OK)
         status = qzip_cache_create(NULL, &output, &error);
     if (status == QZIP_OK)
-        status = qzip_block_verify(decoder, block, QZIP_VERIFY_COMPRESSED | QZIP_VERIFY_DECODED, NULL, &error);
-    if (status == QZIP_OK)
-        status = qzip_block_decompress(decoder, block, output, &error);
+        status = qzip_block_verify(decoder, block, output, QZIP_VERIFY_DECODED, NULL, &error);
     if (status == QZIP_OK)
         status = qzip_cache_get(output, 0, &output_record, &error);
     if (status != QZIP_OK)

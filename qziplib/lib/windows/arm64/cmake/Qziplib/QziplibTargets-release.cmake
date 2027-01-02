@@ -9,11 +9,11 @@ set(CMAKE_IMPORT_FILE_VERSION 1)
 set_property(TARGET Qziplib::Qziplib APPEND PROPERTY IMPORTED_CONFIGURATIONS RELEASE)
 set_target_properties(Qziplib::Qziplib PROPERTIES
   IMPORTED_IMPLIB_RELEASE "${_IMPORT_PREFIX}/lib/windows/arm64/libqzip.dll.a"
-  IMPORTED_LOCATION_RELEASE "${_IMPORT_PREFIX}/lib/windows/arm64/libqzip-2.dll"
+  IMPORTED_LOCATION_RELEASE "${_IMPORT_PREFIX}/lib/windows/arm64/libqzip-3.dll"
   )
 
 list(APPEND _cmake_import_check_targets Qziplib::Qziplib )
-list(APPEND _cmake_import_check_files_for_Qziplib::Qziplib "${_IMPORT_PREFIX}/lib/windows/arm64/libqzip.dll.a" "${_IMPORT_PREFIX}/lib/windows/arm64/libqzip-2.dll" )
+list(APPEND _cmake_import_check_files_for_Qziplib::Qziplib "${_IMPORT_PREFIX}/lib/windows/arm64/libqzip.dll.a" "${_IMPORT_PREFIX}/lib/windows/arm64/libqzip-3.dll" )
 
 # Import target "Qziplib::Static" for configuration "Release"
 set_property(TARGET Qziplib::Static APPEND PROPERTY IMPORTED_CONFIGURATIONS RELEASE)

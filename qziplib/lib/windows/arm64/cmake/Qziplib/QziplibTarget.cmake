@@ -24,6 +24,8 @@ endmacro()
 
 ####################################################################################
 
+set(Qziplib_ABI_VERSION "3")
+
 include(CMakeFindDependencyMacro)
 
 # Each bundled archive provides one private target for the static SDK.

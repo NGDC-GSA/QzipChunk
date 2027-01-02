@@ -2,11 +2,12 @@
 
 [Simplified Chinese](SDK_ZH.md)
 
-Qziplib **0.1.0** reports C ABI version **2** and uses QZ archive format **1.1.1**.
-When upgrading from 0.0.1, update versioned CMake requests to 0.1.0.
-Install into a clean directory and rebuild and relink all C and C++ callers
-with matching ABI 2 headers and libraries. ABI 1 binaries require their
-original library. Existing QZ 1.1.1 archives need no conversion.
+Qziplib **0.1.2** reports C ABI version **3** and uses QZ archive format **1.1.1**.
+Check `Qziplib_ABI_VERSION` in CMake or `abi_version` in the pkg-config file.
+Install into a clean directory
+and rebuild all C and C++ callers with matching ABI 3 headers and libraries.
+ABI 1 and 2 binaries require their original libraries. Existing QZ 1.1.1 archives
+need no conversion.
 Use `refer_id`, `refer_name` and `refer_md5` in member metadata and
 `refer_md5` in block metadata.
 
@@ -73,34 +74,32 @@ release the block with `qzip_block_destroy` after the loop.
 
 ## 1.2 Decode
 
-![Decoding workflow. Read DATA in archive order, verify the compressed streams, decode into a staging cache, and write FASTQ after the block passes verification.](image/decode_en.png)
-
-The archive reader validates the DATA header before reading its payload and
-passes the parsed header to the decoder. `qzip_block_decompress` validates
-the structure of a caller-supplied block. Both paths check the compressed
-stream MD5s before calling `qzip_internal_decode_process`.
-`block_decode_process` reconstructs the name
-and quality fields before the sequence, which needs the `N` positions from the
-quality stream. Once the reconstructed data passes the integrity and record
-checks, `qzip_internal_cache_swap` transfers the staging buffers to the
-destination cache. Use `qzip_read_block` to fill an existing block for each DATA record. With `qzip_read`, `qzip_read_record`, or
-`qzip_read_records`, the reader owns the decoder context and cache.
-[Whole-file decode](../src/api/decode.c) · [Block decompression](../src/codec/decode.c) · [Archive reads](../src/io/reader.c)
+The reader checks DATA headers before reading the payload. A standalone
+`qzip_block_decompress` checks the supplied block itself. Both paths verify
+compressed digests and decode names, qualities and sequences directly into
+the destination cache. Quality data provides the positions of N bases. The
+decoder checks the original column digests, FASTQ boundaries and totals
+before exposing the records. A file writer consumes verified caches in order.
+[Decode implementation](../src/codec/decode.c)
 
 ## 1.3 Validate
 
-![Validation workflow. Check each DATA block at the requested level, count verified blocks, verify the totals in each END, and check for EOF after the final member.](image/validate_en.png)
+In ABI 3, block reads, parsing and writes preserve payloads and stored checksums
+without computing MD5. Member totals count blocks read. Verification reports
+count successful checks. For a copy or merge, verify each external block with
+`qzip_block_verify(NULL, block, NULL, QZIP_VERIFY_COMPRESSED, NULL, error)`
+before writing or exporting it. Stop on failure. A block from the encoder can
+go directly to the writer. For decoding or deep verification the worker
+already checks the compressed streams once before decoding.
 
-The path and stream entry points both traverse members through
-`qzip_verify_archive`. The reader checks each DATA block's structure.
-`qzip_internal_verify_block` uses the parsed header to check the compressed
-stream MD5s when requested. For decoded verification, `qzip_internal_decode_process` calls
-`block_valid_process` to decode the fields and compare their original MD5
-digests. The decoded records stay in the context's staging cache.
-`qzip_block_verify` validates caller-supplied blocks and uses the same content checks. Archive verification also
-checks the transition between members, the totals in each END, and the physical
-end of the input after the final END.
-[Archive verification](../src/api/validate.c) · [Block verification](../src/codec/validate.c)
+Structure and compressed checks can run without a context or cache. Decoded
+verification follows the full decode path. With ABI 3, call
+`qzip_block_verify(ctx, block, cache, flags, report, error)` or pass the
+cache after the block to `Context::Verify`. Both context and cache are required
+for `QZIP_VERIFY_DECODED`. On success the records are available in the cache.
+Shallow checks leave a supplied cache unchanged even on failure. Archive
+verification also checks END totals, member boundaries and final physical EOF.
+[Archive verification](../src/api/validate.c)
 
 # 2 Configuration and FASTQ data
 
@@ -110,6 +109,7 @@ end of the input after the final END.
 | --- | --- |
 | `qzip_version` | Get the linked library's version as a borrowed NUL-terminated string. Use it while the library remains loaded. |
 | `qzip_abi_version` | Get the runtime C ABI version and compare it with the compile-time `QZIPLIB_ABI_VERSION`. |
+| `qzip_format_version` | Since SDK 0.1.1, get the QZ format written by the linked library as a borrowed NUL-terminated string valid while the library is loaded. The compile-time equivalent is `QZIP_FORMAT_STRING`. |
 | `qzip_error_init` | Initialize a caller-owned error structure with `sizeof(error)` before passing it to the SDK. |
 | `qzip_status_string` | Get a printable English description of a status code. |
 | `qzip_option_init` | Initialize defaults with `sizeof(options)` and check the return status before setting individual fields. |
@@ -123,7 +123,7 @@ and, for an I/O error, `error.system_errno`. Archive diagnostics use zero-based
 member, block, and record indexes. The record index is relative to the member.
 
 Initialize each structure containing `struct_size` with its matching
-`*_init(&value, sizeof(value))` and keep reserved fields zero. ABI 2 requires
+`*_init(&value, sizeof(value))` and keep reserved fields zero. ABI 3 requires
 the full public type, including all of `qzip_block_info_t` even when statistics
 are disabled. The SDK preserves the declared size and any extra trailing
 storage. Invalid sizes clear `struct_size` when the supplied space holds the
@@ -140,7 +140,7 @@ diagnostic buffer, use the return code.
 | `max_block_bytes` | 256 MiB | Cap the canonical FASTQ size of a batch and the compressed payload size of a block independently. The limit also applies to caller-supplied batches. |
 | `max_record_bytes` | 8 MiB | Cap one complete FASTQ record. Stream parsers count input bytes and caches count the canonical record bytes. |
 | `bwt_chunk_mb` | 32 | Set the BWT sequence chunk size to 16, 32, or 64 MiB within a DATA block. Each sequence must be smaller than one chunk. |
-| `memory_limit_bytes` | 512 MiB | Set the workspace budget for a codec context, including its staging area. Reference loading and building also accept this option through `limits`. A zero value selects an unlimited workspace budget. |
+| `memory_limit_bytes` | 512 MiB | Set the workspace budget for a codec context, including the destination cache when decoding. Reference loading and building also accept this option through `limits`. A zero value selects an unlimited workspace budget. |
 | `encode_flags` | 0 | Set `QZIP_ENCODE_STATS` on a block context to collect diagnostics or `QZIP_ENCODE_TIMESTAMP` on a QZ writer to timestamp each member. Combine them with bitwise OR. |
 | `thread_count` | 1 | Set the number of workers for the three whole-file operations that take paths. Use 1 through 256. A zero value selects 1. |
 | `reference`, `model` | `NULL` | Supply a reference index or quality model for the selected operation. |
@@ -262,10 +262,10 @@ keep beyond that point. [Cache implementation](../src/fastq/cache.c)
 | Function | Usage |
 | --- | --- |
 | `qzip_ctx_create` | Create a reusable context. It copies options and retains references to supplied models and indexes. Codec workspaces are allocated on demand. |
-| `qzip_ctx_reset` | Release codec workspaces and the staging cache so the context can allocate them again when needed. The context retains its options and resource references. |
+| `qzip_ctx_reset` | Release codec workspaces. The destination cache remains caller-owned. The context retains its options and resource references. |
 | `qzip_ctx_destroy` | Release the context, its workspaces, and its resource references. The caller can continue using blocks and output caches already handed back by the SDK. |
 | `qzip_block_compress` | Encode a nonempty writable cache, processing sequence and quality data in place. Pass a created block as `out`. Success replaces its contents and retains its capacity. Failure preserves the previous block. |
-| `qzip_block_decompress` | Borrow a block and replace the destination cache with decoded records on success. If the call fails, the caller can still use the previous contents of the destination cache. |
+| `qzip_block_decompress` | Borrow a block and replace the destination cache with decoded records on success. Previous views expire on entry. Failure clears the records and retains capacity. |
 
 Set `options.encode_flags |= QZIP_ENCODE_STATS` before creating the context.
 After `qzip_block_compress` succeeds, call `qzip_block_info_init(&info, sizeof(info))`
@@ -291,24 +291,17 @@ The encoder marks the cache as consumed when core encoding begins. Clear it
 before refilling it, even if encoding or output allocation fails. Read any
 record and byte totals you need before submission. Destroy the reusable block after the final batch.
 
-For decoding, the staging cache reserves `record_number` slots from
-the block header. Each slot reserves space for each column's maximum line
-length in the entire block, plus one NUL byte. A single long read can therefore
-increase the temporary allocation for an entire column. The decoder copies
-the three compressed payloads into reusable stream buffers and reconstructs
-the records in the staging cache. After checking the compressed and decoded
-data and applying the stricter record and block limits of the context and
-destination, the SDK swaps the underlying storage. The destination receives
-the verified batch, and the context can reuse the destination's old storage.
-Read the new batch, write it as FASTQ, or use the same cache for the next
-block. A change in codec or BWT chunk size causes the context to rebuild its
-decoder workspace.
-[Encode implementation](../src/codec/encode.c) · [Decode implementation](../src/codec/decode.c)
+Decoding and deep verification invalidate prior cache views on entry.
+Each of `record_number` slots reserves each column's maximum line length
+plus one NUL byte. One long read can increase the allocation for every slot.
+The stricter record and block limits of the context and destination apply.
+Failure clears logical records and retains capacity for a retry. The decoder
+rebuilds its workspace when the codec or BWT chunk size changes.
 
-The decoder workspace and staging cache share the
-`memory_limit_bytes` budget. When estimating total process memory, also count
-public caches, independent blocks, FASTQ I/O buffers, serialized output, and
-third-party allocations. Synchronize concurrent access to any mutable context,
+The decoder arena and all retained and newly allocated destination cache
+buffers count toward `memory_limit_bytes`. When estimating total memory,
+add independent blocks, other caches, I/O buffers and third-party allocations.
+Synchronize concurrent access to any mutable context,
 cache, or file handle. Threads may share blocks for reading. Finish all reads,
 including through borrowed stream views, before reusing a block. Each in-flight encode
 needs its own output block. Models and reference indexes can be shared.
@@ -325,8 +318,8 @@ needs its own output block. Models and reference indexes can be shared.
 | `qzip_block_get_info` | Copy metadata such as codec, record count, and encoded and decoded byte counts. `encoded_bytes` includes the 512-byte DATA header. `refer_md5` holds the MD5 of the packed reference (`.pac`) or all zeros for reference-free codecs. |
 | `qzip_block_get_stream` | Borrow the compressed bytes and length for `QZIP_STREAM_NAME`, `QZIP_STREAM_SEQUENCE`, or `QZIP_STREAM_QUALITY`. |
 | `qzip_block_export` | Query the required size with `buffer = NULL`, then supply a caller-owned buffer and capacity to export a complete archive with one member and one DATA block. |
-| `qzip_block_parse` | Parse a complete byte sequence containing exactly one member, one DATA block, and a final END. Check bounds, limits, and compressed checksums before copying DATA into a caller-owned block. |
-| `qzip_block_verify` | Verify a block at the level selected by `flags` and count it in the optional report on success. For structure or compressed verification, pass `ctx = NULL` to use default limits. |
+| `qzip_block_parse` | Parse a complete byte sequence containing exactly one member, one DATA block, and a final END. Check framing, lengths, limits and END totals before copying DATA into a caller-owned block. |
+| `qzip_block_verify` | Verify a block at the level selected by `flags` and count it in the optional report on success. Pass a context and destination cache for decoded verification. Both may be NULL for shallower checks. |
 | `qzip_block_destroy` | Release the block and its payload. Borrowed stream views expire with the block. Accepts `NULL`. |
 
 `qzip_block_get_stream` returns a read-only view of one compressed column.
@@ -422,7 +415,7 @@ on a freshly opened archive with `QZIP_VERIFY_COMPRESSED` or `QZIP_VERIFY_DECODE
 | FASTQ bytes | `qzip_read` | `qzip_write` | The reader serializes the decoded cache and copies as much as the destination can hold, saving the rest for later reads. The writer parses bytes incrementally so each call can supply part of a record. |
 | Single records | `qzip_read_record` | `qzip_write_record` | The reader returns a borrowed view. The writer copies records into batches, so the caller can reuse the original fields after the call. |
 | Batches | `qzip_read_records` | `qzip_write_records` | The reader copies records into a caller-owned cache. Each successful write of a nonempty batch consumes its records and writes one DATA block. |
-| Compressed blocks | `qzip_read_block` | `qzip_write_block` | The reader fills a created block and checks structure and compressed MD5. EOF and read errors leave the block empty. The writer borrows the block, checks its compressed MD5, codec configuration, and reference identifier, and writes DATA. |
+| Compressed blocks | `qzip_read_block` | `qzip_write_block` | The reader checks framing and limits. EOF and read errors leave the block empty. The writer checks structure, limits, codec configuration and reference identity before writing DATA. |
 | Member scan | `qzip_scan_member` | — | Consume one member through END, including an empty member. |
 
 Choose one data access mode per member. Attempting to change modes within a
@@ -506,16 +499,22 @@ Both path-based conversion functions require an unused output path. If conversio
 fails, they remove the file created by that call. FASTQ paths can end in
 `.gz` or `.bz2`. QZ paths are read and written as archive bytes.
 
-The three whole-file operations that take paths use `options.thread_count`.
-With 1, the calling thread does the work. With 2 through 256, each worker
-that encodes, decodes, or verifies decoded data owns a context. The number of
-jobs in flight is bounded by the worker count. The calling thread reads input
-in order and retrieves results in submission order for writing or counting.
-After consuming a result, the scheduler clears the slot and retains its block
-and cache storage for the next batch. If a later read fails, the SDK processes earlier submissions first
-so results and error positions follow input order. The call waits for all
-workers to exit before returning. Workspace use can grow with parallelism.
-Other block and stream APIs run synchronously on the calling thread.
+Let T be `options.thread_count` (zero selects one). Even for T = 1, file
+operations start one reader and T workers. Encode and decode also start one
+writer. The caller joins every thread before returning. Block and stream
+operations run synchronously on the caller.
+
+| Operation | Each of T + ceil(T / 4) input slots | Each of T workers |
+| --- | --- | --- |
+| Encode | FASTQ cache | Context, arena, output block |
+| Decode | QZ block | Context, arena, output cache |
+| Shallow verification | QZ block | No codec resources |
+| Deep verification | QZ block | Context, arena, scratch cache |
+
+The reader can reuse an input immediately after its last use. A worker
+can reuse its output only after the writer consumes it in input order.
+Verification recycles slots as work completes and reports the earliest
+error and successful prefix in input order. Members are verified in sequence.
 [Whole-file task scheduling](../src/api/pipeline.c)
 
 Initialize a verification report with
@@ -564,8 +563,8 @@ qziplib-<version>/
 │   │   ├── amd64/     libqzip.a, libqzip*.dylib
 │   │   └── arm64/     libqzip.a, libqzip*.dylib
 │   └── windows/
-│       ├── amd64/     libqzip.a, libqzip.dll.a, libqzip-2.dll
-│       └── arm64/     libqzip.a, libqzip.dll.a, libqzip-2.dll
+│       ├── amd64/     libqzip.a, libqzip.dll.a, libqzip-3.dll
+│       └── arm64/     libqzip.a, libqzip.dll.a, libqzip-3.dll
 └── share/qziplib/
     ├── docs/
     ├── resource/
@@ -582,8 +581,8 @@ lib/linux/amd64/
 │   ├── QziplibTargets.cmake
 │   └── QziplibTargets-release.cmake
 ├── libqzip.a
-├── libqzip.so -> libqzip.so.2
-├── libqzip.so.2 -> libqzip.so.<version>
+├── libqzip.so -> libqzip.so.3
+├── libqzip.so.3 -> libqzip.so.<version>
 ├── libqzip.so.<version>
 ├── pkgconfig/qzip.pc
 ├── qziplib/
@@ -603,14 +602,14 @@ lib/linux/amd64/
 On Windows the sampler is named `quality_order_block.exe`. Keep `quality_model/`
 beside `complex_model.py` and use Python 3.9+ to run it.
 
-The ABI 2 runtime names are `libqzip.so.2` on Linux
-and `libqzip.2.dylib` on macOS. Preserve their symbolic links when deploying.
-On Windows, link with `libqzip.dll.a` and deploy `libqzip-2.dll`.
+The ABI 3 runtime names are `libqzip.so.3` on Linux
+and `libqzip.3.dylib` on macOS. Preserve their symbolic links when deploying.
+On Windows, link with `libqzip.dll.a` and deploy `libqzip-3.dll`.
 
 ## 5.2 Use the SDK in your project
 
 Add the extracted SDK root to `CMAKE_PREFIX_PATH`.
-`find_package(Qziplib 0.1.0 CONFIG REQUIRED)` uses the unified CMake entry point to
+`find_package(Qziplib 0.1.2 CONFIG REQUIRED)` uses the unified CMake entry point to
 select libraries for the application's **target platform and compiler
 architecture**. For cross-compilation, configure the target toolchain.
 Use a separate build directory for each macOS target architecture.
@@ -624,7 +623,7 @@ Save the following as `CMakeLists.txt` and `main.c`. The C project enables
 cmake_minimum_required(VERSION 3.18)
 project(MyApp LANGUAGES C)
 
-find_package(Qziplib 0.1.0 CONFIG REQUIRED)
+find_package(Qziplib 0.1.2 CONFIG REQUIRED)
 add_executable(my_app main.c)
 target_compile_features(my_app PRIVATE c_std_99)
 
@@ -643,6 +642,7 @@ endif()
 int main(void)
 {
     puts(qzip_version());
+    puts(qzip_format_version());
     return 0;
 }
 ```
@@ -659,7 +659,7 @@ of scope.
 cmake_minimum_required(VERSION 3.18)
 project(MyApp LANGUAGES CXX)
 
-find_package(Qziplib 0.1.0 CONFIG REQUIRED)
+find_package(Qziplib 0.1.2 CONFIG REQUIRED)
 add_executable(my_app main.cpp)
 target_compile_features(my_app PRIVATE cxx_std_17)
 
@@ -691,18 +691,18 @@ int main()
 ### 5.2.3 Build and deploy
 
 Extract the SDK archive in the selected example's project root, for example
-with `tar -xzf qziplib-0.1.0.tar.gz`. These commands work for either project.
+with `tar -xzf qziplib-0.1.2.tar.gz`. These commands work for either project.
 The shared build links `Qziplib::Qziplib` by default. Enable the example's
 `MY_APP_QZIPLIB_STATIC` option to link `Qziplib::Static`. Both targets provide
 the include path and their link dependencies.
 
 ```sh
 # Shared Qziplib
-cmake -S . -B build-shared "-DCMAKE_PREFIX_PATH=$PWD/qziplib-0.1.0"
+cmake -S . -B build-shared "-DCMAKE_PREFIX_PATH=$PWD/qziplib-0.1.2"
 cmake --build build-shared
 
 # Static Qziplib
-cmake -S . -B build-static "-DCMAKE_PREFIX_PATH=$PWD/qziplib-0.1.0" -DMY_APP_QZIPLIB_STATIC=ON
+cmake -S . -B build-static "-DCMAKE_PREFIX_PATH=$PWD/qziplib-0.1.2" -DMY_APP_QZIPLIB_STATIC=ON
 cmake --build build-static
 ```
 
@@ -715,7 +715,7 @@ project language and target architecture.
 | amd64 | `-DCMAKE_C_COMPILER=x86_64-w64-mingw32-clang` | `-DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-clang++` |
 | arm64 | `-DCMAKE_C_COMPILER=aarch64-w64-mingw32-clang` | `-DCMAKE_CXX_COMPILER=aarch64-w64-mingw32-clang++` |
 
-For deployment with shared Qziplib, place the matching `libqzip-2.dll` beside
+For deployment with shared Qziplib, place the matching `libqzip-3.dll` beside
 the executable. The DLL links winpthreads statically. When linking your own
 application with `Qziplib::Static`, you can add `-DCMAKE_EXE_LINKER_FLAGS=-static`
 to link the thread library into the executable as well.
@@ -724,7 +724,7 @@ For pkg-config, set `PKG_CONFIG_PATH` to the directory for the target.
 The following command queries the build flags for Linux amd64.
 
 ```sh
-PKG_CONFIG_PATH="$PWD/qziplib-0.1.0/lib/linux/amd64/pkgconfig" pkg-config --cflags --libs qzip
+PKG_CONFIG_PATH="$PWD/qziplib-0.1.2/lib/linux/amd64/pkgconfig" pkg-config --cflags --libs qzip
 ```
 
 For static linkage, add `--static` to include private dependency flags and

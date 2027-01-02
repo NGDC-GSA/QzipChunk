@@ -8,12 +8,12 @@ set(CMAKE_IMPORT_FILE_VERSION 1)
 # Import target "Qziplib::Qziplib" for configuration "Release"
 set_property(TARGET Qziplib::Qziplib APPEND PROPERTY IMPORTED_CONFIGURATIONS RELEASE)
 set_target_properties(Qziplib::Qziplib PROPERTIES
-  IMPORTED_LOCATION_RELEASE "${_IMPORT_PREFIX}/lib/macos/arm64/libqzip.0.1.0.dylib"
-  IMPORTED_SONAME_RELEASE "@rpath/libqzip.2.dylib"
+  IMPORTED_LOCATION_RELEASE "${_IMPORT_PREFIX}/lib/macos/arm64/libqzip.0.1.2.dylib"
+  IMPORTED_SONAME_RELEASE "@rpath/libqzip.3.dylib"
   )
 
 list(APPEND _cmake_import_check_targets Qziplib::Qziplib )
-list(APPEND _cmake_import_check_files_for_Qziplib::Qziplib "${_IMPORT_PREFIX}/lib/macos/arm64/libqzip.0.1.0.dylib" )
+list(APPEND _cmake_import_check_files_for_Qziplib::Qziplib "${_IMPORT_PREFIX}/lib/macos/arm64/libqzip.0.1.2.dylib" )
 
 # Import target "Qziplib::Static" for configuration "Release"
 set_property(TARGET Qziplib::Static APPEND PROPERTY IMPORTED_CONFIGURATIONS RELEASE)

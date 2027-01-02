@@ -54,8 +54,7 @@ int main(int argc, char **argv)
                 continue;
             }
             Require(status);
-            Require(context.Verify(block, QZIP_VERIFY_DECODED));
-            Require(context.Decompress(block, &cache));
+            Require(context.Verify(block, &cache, QZIP_VERIFY_DECODED));
             Require(fastq.WriteCache(cache));
         }
         Require(fastq.Close());

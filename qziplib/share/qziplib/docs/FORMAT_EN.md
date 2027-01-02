@@ -22,6 +22,13 @@ header and END. A writer can produce the complete archive on a pipe.
 | 340 | 4 | Modification time |
 | 344 | 680 | Extension space |
 
+The member header stores `format_version` as major, minor, stage and a reserved byte
+(written as zero). The writer uses `QZIP_FORMAT_MAJOR`, `QZIP_FORMAT_MINOR` and
+`QZIP_FORMAT_STAGE`. The reader checks only major and minor for version compatibility
+and returns `QZIP_EUNSUPPORTED` if either differs. Use `qzip_get_member_info()` to
+read the current member's `version[4]` and `qzip_format_version()` to query the
+format written by the linked library.
+
 The registry identifier and modification time default to zero in each new
 member. With `QZIP_ENCODE_TIMESTAMP`, a QZ writer stores the time each
 member starts as unsigned Unix seconds at offset 340. `qzip_get_member_info` exposes
@@ -64,7 +71,9 @@ before reading the low 32 bits in this case.
 
 `qzip_block_export` writes a complete archive with exactly one member, one
 DATA and a final END. `qzip_block_parse` verifies that framing, the resource
-limits and compressed checksums. The destination block owns its bytes and can be filled again.
+limits and END totals. The destination block owns its bytes and can be filled again.
+Block transfers preserve the stored checksums. Use `qzip_block_verify` or
+`qzip_block_decompress` to verify the payload.
 `qzip_block_get_stream` exposes a borrowed view of any compressed column.
 `qzip_write_block` appends the DATA record to a matching member and updates
 the destination member's totals.

@@ -58,12 +58,7 @@ int main(void)
         goto cleanup;
     }
 
-    status = qzip_block_verify(ctx, block, QZIP_VERIFY_COMPRESSED | QZIP_VERIFY_DECODED, NULL, &error);
-    if (status != QZIP_OK) {
-        goto cleanup;
-    }
-
-    status = qzip_block_decompress(ctx, block, output, &error);
+    status = qzip_block_verify(ctx, block, output, QZIP_VERIFY_DECODED, NULL, &error);
     if (status != QZIP_OK) {
         goto cleanup;
     }

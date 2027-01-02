@@ -5,7 +5,7 @@
 /* Verify through the same public block API available to a custom application pipeline. */
 
 static qzip_status_t verify_blocks(
-    const char *path, const qzip_option_t *options, qzip_ctx_t *ctx, qzip_block_t *block,
+    const char *path, const qzip_option_t *options, qzip_ctx_t *ctx, qzip_block_t *block, qzip_cache_t *cache,
     qzip_verify_report_t *report, qzip_error_t *error)
 {
     qzip_file_t *file = NULL;
@@ -22,7 +22,7 @@ static qzip_status_t verify_blocks(
             continue;
         }
         if (status == QZIP_OK)
-            status = qzip_block_verify(ctx, block, QZIP_VERIFY_DECODED, report, error);
+            status = qzip_block_verify(ctx, block, cache, QZIP_VERIFY_DECODED, report, error);
     }
     if (status == QZIP_OK)
         return qzip_close(file, error);
@@ -86,7 +86,7 @@ int main(int argc, char **argv)
         goto cleanup;
 
     /* Validate uses the same block decoder for deep content checks. */
-    status = verify_blocks(argv[2], &options, ctx, block, &report, &error);
+    status = verify_blocks(argv[2], &options, ctx, block, cache, &report, &error);
     if (status != QZIP_OK)
         goto cleanup;
     status = qzip_qzip_open(argv[2], "rb", &options, &archive, &error);

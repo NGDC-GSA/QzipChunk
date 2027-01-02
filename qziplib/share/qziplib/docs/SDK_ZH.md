@@ -2,9 +2,8 @@
 
 [English](SDK_EN.md)
 
-Qziplib **0.1.0** 的 C ABI 版本号为 **2**，QZ 归档格式为 **1.1.1**。
-从 0.0.1 升级时，若 CMake 指定了 SDK 版本，请将其改为 0.1.0。
-请安装到干净目录，用配套的 ABI 2 头文件和库重新编译、链接所有 C 和 C++ 调用方。ABI 1 程序需要原版运行库。已有 QZ 1.1.1 文件无需转换。
+Qziplib **0.1.2** 的 C ABI 版本号为 **3**，QZ 归档格式为 **1.1.1**。
+可通过 CMake 的 `Qziplib_ABI_VERSION` 或 pkg-config 的 `abi_version` 确认接口版本。请安装到干净目录，用配套的 ABI 3 头文件和库重新编译、链接所有 C 和 C++ 调用方。ABI 1 和 2 程序需要原版运行库。已有 QZ 1.1.1 文件无需转换。
 成员信息中的参考字段为 `refer_id`、`refer_name` 和 `refer_md5`，块信息中的参考摘要字段为 `refer_md5`。
 
 只有文件路径时，用 `qzip_compress_file`、`qzip_decompress_file` 或 `qzip_verify_file`。程序已经持有一批 reads 时，可以用 `qzip_write_records` 直接写出一个 DATA。需要在内存里保存、传递或调度压缩结果时，先创建 `qzip_block_t`，再用 `qzip_block_compress` 填充。接入管道或自定义存储时，用相应的 `*_open_io` 入口。
@@ -48,15 +47,13 @@ Qziplib **0.1.0** 的 C ABI 版本号为 **2**，QZ 归档格式为 **1.1.1**。
 
 ## 1.2 解码流程
 
-![解码流程图。顺序读取 DATA，校验压缩流，解码到暂存 cache，再按归档顺序写出 FASTQ。](image/decode_zh.png)
-
-归档 reader 在读取压缩负载前校验 DATA 结构，并把解析好的块头交给解码器。`qzip_block_decompress` 会检查调用方传入的块结构。两条路径都先校验压缩流 MD5，再由 `qzip_internal_decode_process` 驱动核心解码。`block_decode_process` 依次恢复名称、质量、序列，因为序列恢复要用到质量流里的 `N` 位置。通过原文校验和记录检查后，`qzip_internal_cache_swap` 把暂存 cache 的结果交给输出。手动解码时先创建一个 block，再用 `qzip_read_block` 逐块填充，循环结束后销毁。直接调用 `qzip_read`、`qzip_read_record` 或 `qzip_read_records` 时，reader 自己持有解码上下文和 cache。[整文件解码](../src/api/decode.c) · [块解压](../src/codec/decode.c) · [归档读取](../src/io/reader.c)
+归档 reader 在读取压缩负载前校验 DATA 结构，单块入口 `qzip_block_decompress` 自行检查传入的块。两条路径都先校验压缩流摘要，再直接向目标 cache 恢复名称、质量和序列。序列恢复需要质量流里的 N 位置。解码器核对原文列摘要、FASTQ 边界、记录数和字节数后才交付结果。整文件解码由 writer 按序写出。[块解压](../src/codec/decode.c)
 
 ## 1.3 校验流程
 
-![校验流程图。对 DATA 按标志做检查并累计报告，对 END 核对成员统计后切换成员，最终确认物理 EOF。](image/validate_zh.png)
+ABI 3 的块读取、内存解析和块写出保留负载及已有摘要，不计算 MD5。成员统计反映已读取的块，校验报告单独累计通过校验的块。转存或合并外部数据时，每块先调用 `qzip_block_verify(NULL, block, NULL, QZIP_VERIFY_COMPRESSED, NULL, error)`，成功后再写出或导出。编码器刚生成的块可直接写出。解压或深验时，工作线程在解码前已检查压缩流，无需额外浅验。
 
-路径和流入口都通过 `qzip_verify_archive` 遍历成员。reader 检查每个 DATA 的结构，`qzip_internal_verify_block` 按标志核对压缩流 MD5。请求深度校验时，`qzip_internal_decode_process` 调用 `block_valid_process` 解码并比对原文 MD5，解码结果留在上下文的暂存 cache。独立块入口 `qzip_block_verify` 校验传入的块结构并复用内容校验逻辑。归档校验还检查成员衔接、END 统计及最终物理 EOF。[归档校验](../src/api/validate.c) · [块校验](../src/codec/validate.c)
+ABI 3 的单块入口为 `qzip_block_verify(ctx, block, cache, flags, report, error)`。C++ 的 `Context::Verify` 同样在 block 后传入 cache。结构与压缩流检查允许省略上下文和 cache，传入的 cache 在成功或失败时均保持不变。`QZIP_VERIFY_DECODED` 要求两者有效，复用完整解码路径，成功后可直接访问记录。归档校验还核对 END 统计、成员衔接和最终物理 EOF。[归档校验](../src/api/validate.c)
 
 # 2 配置与 FASTQ 数据
 
@@ -66,6 +63,7 @@ Qziplib **0.1.0** 的 C ABI 版本号为 **2**，QZ 归档格式为 **1.1.1**。
 | --- | --- |
 | `qzip_version` | 查询已链接库的版本。返回借用的 NUL 结尾字符串，库存续期间有效。 |
 | `qzip_abi_version` | 查询运行库的 C ABI 版本，可与编译时的 `QZIPLIB_ABI_VERSION` 比对。 |
+| `qzip_format_version` | 自 SDK 0.1.1 起，查询运行库写出的 QZ 格式版本。返回借用的 NUL 结尾字符串，库存续期间有效。编译时可用 `QZIP_FORMAT_STRING`。 |
 | `qzip_error_init` | 用 `sizeof(error)` 初始化调用方的诊断对象，再把地址传给 SDK。 |
 | `qzip_status_string` | 将状态码转换成可打印的英文说明。 |
 | `qzip_option_init` | 用 `sizeof(options)` 初始化配置并返回状态。随后按需修改公开字段。 |
@@ -73,7 +71,7 @@ Qziplib **0.1.0** 的 C ABI 版本号为 **2**，QZ 归档格式为 **1.1.1**。
 
 `qzip_status_t` 是 `int32_t`。`QZIP_OK`（0）表示成功，`QZIP_EOF`（1）表示当前读取边界，负值表示失败。读取循环要分别处理这三种情况。可选 `error` 传 `NULL` 时只接收返回码。失败时读取 `error.message`，I/O 错误还可读取 `system_errno`。归档诊断中的成员、块、记录下标从 0 开始，记录下标相对于当前成员。
 
-带 `struct_size` 的结构体应当用对应的 `*_init(&value, sizeof(value))` 初始化，保留字段置零。ABI 2 要求提供完整的公开结构体，即使关闭编码统计也要提供完整的 `qzip_block_info_t`。SDK 保留调用方声明的长度和额外的尾部空间。尺寸无效且空间足以容纳长度字段时，初始化函数将 `struct_size` 清零。传入空指针或不足 4 字节时不写入。参数无效时 `qzip_option_init` 返回 `QZIP_EINVAL`。查询和校验函数拒绝过短的元数据或报告结构，诊断缓冲区太短时仍可通过返回码获知错误。
+带 `struct_size` 的结构体应当用对应的 `*_init(&value, sizeof(value))` 初始化，保留字段置零。ABI 3 要求提供完整的公开结构体，即使关闭编码统计也要提供完整的 `qzip_block_info_t`。SDK 保留调用方声明的长度和额外的尾部空间。尺寸无效且空间足以容纳长度字段时，初始化函数将 `struct_size` 清零。传入空指针或不足 4 字节时不写入。参数无效时 `qzip_option_init` 返回 `QZIP_EINVAL`。查询和校验函数拒绝过短的元数据或报告结构，诊断缓冲区太短时仍可通过返回码获知错误。
 
 | `qzip_option_t` 字段 | 默认值 | 使用时机 |
 | --- | --- | --- |
@@ -83,7 +81,7 @@ Qziplib **0.1.0** 的 C ABI 版本号为 **2**，QZ 归档格式为 **1.1.1**。
 | `max_block_bytes` | 256 MiB | 单批规范 FASTQ 字节数和单块压缩负载各自的硬上限，也适用于手动分批。 |
 | `max_record_bytes` | 8 MiB | 单条完整 FASTQ 的上限。字节流解析按读入的原始字节计数，cache 按规范化后的记录计数。 |
 | `bwt_chunk_mb` | 32 | BWT 在一个 DATA 内的序列子块大小，以 MiB 为单位，可选 16、32 或 64。每条序列需小于单个子块。 |
-| `memory_limit_bytes` | 512 MiB | 编解码工作区及暂存区的预算，也可通过 `limits` 传给参考索引的加载和构建。0 表示工作区预算不限。 |
+| `memory_limit_bytes` | 512 MiB | 编解码工作区预算，解码时含目标 cache，也可通过 `limits` 传给参考索引的加载和构建。0 表示工作区预算不限。 |
 | `encode_flags` | 0 | 在编码上下文中设置 `QZIP_ENCODE_STATS` 采集逐块统计，在 QZ 写端设置 `QZIP_ENCODE_TIMESTAMP` 自动记录成员开始时间。可按位或组合。 |
 | `thread_count` | 1 | 三个整文件入口的 worker 数，范围 1 到 256，0 按 1 处理。 |
 | `reference`、`model` | `NULL` | 按所选编码和解码任务传入参考索引或质量模型。 |
@@ -149,10 +147,10 @@ qzip_status_t fill_example(qzip_cache_t *cache, qzip_error_t *error)
 | 函数 | 功能与用法 |
 | --- | --- |
 | `qzip_ctx_create` | 创建可复用上下文，复制选项并持有所传模型和参考索引的引用。核心工作区按需分配。 |
-| `qzip_ctx_reset` | 释放编解码工作区和暂存 cache，继续沿用配置及资源引用。 |
+| `qzip_ctx_reset` | 释放编解码工作区，保留配置及资源引用。调用方的 cache 不受影响。 |
 | `qzip_ctx_destroy` | 释放上下文、工作区和资源引用。此前交给调用方的 block 与输出 cache 可继续使用。 |
 | `qzip_block_compress` | 接收整个非空可写 cache，原地处理其中的序列和质量，把结果写入已创建的 block，容量不足时才扩容。成功后旧压缩流视图失效，失败时仍可读取原有 block。 |
-| `qzip_block_decompress` | 借用 block，成功后用解码记录替换现有目标 cache。提前返回错误时仍可使用目标 cache 的原有记录。 |
+| `qzip_block_decompress` | 借用 block，成功后用解码记录替换现有目标 cache。进入时旧视图失效，失败时清空记录并保留容量。 |
 
 创建 context 前设置 `options.encode_flags |= QZIP_ENCODE_STATS`。调用 `qzip_block_compress` 成功后，用 `qzip_block_info_init(&info, sizeof(info))` 初始化，再调用 `qzip_block_get_info` 读取 `info.stats`。未开启统计、从归档读取或从内存解析的块，其 `stats` 各字段均为零。统计不会写入 QZ。
 
@@ -162,9 +160,9 @@ qzip_status_t fill_example(qzip_cache_t *cache, qzip_error_t *error)
 
 首次编码建立核心上下文并准备质量模型。每批先检查完整记录、列统计及输入限额，随后原地处理 cache。三路压缩流写入上下文的工作缓冲，需要时由 SDK 扩容，尤其是 BWT/BCM 流可能超出起始的大小估算。核心编码开始时 cache 被标记为已消耗，之后即使编码失败或输出 block 扩容失败，也应 clear 再重填。提交前先读取要保留的行数和字节统计。输出 block 由调用方销毁。
 
-暂存 cache 按 block 头的 `record_number` 预留槽位，每个槽位的三列都按该列在整个块中的最大行长预留，另加一个 NUL 字节。因此一条长 read 就可能增大整列的暂存需求。解码器将三路压缩负载复制到可复用的流缓冲，再恢复到暂存 cache。完成压缩与原文校验，并按上下文与目标 cache 中较严的记录和块上限检查重建结果后，SDK 交换底层存储。目标 cache 获得新批次，其旧存储交给上下文复用。解压成功后可直接遍历或写出 FASTQ，也可以将同一 cache 用于下一个块。上下文遇到不同 codec 或 BWT 子块配置时会重建解码工作区。[编码实现](../src/codec/encode.c) · [解码实现](../src/codec/decode.c)
+解压和深度校验在进入时使目标 cache 的旧视图失效。根据块头为 `record_number` 条记录预留空间，每条记录的三列分别按列最大行长另加一个 NUL 字节分配。一条长 read 可能增大整列的容量。记录和块上限取上下文与目标 cache 两者中更严格的值。失败后逻辑记录清空，保留已分配容量供重试。codec 或 BWT 子块配置变化时重建解码工作区。
 
-解码的核心工作区和暂存 cache 共用一个 `memory_limit_bytes` 预算。估算进程总内存时还需计入公开 cache、独立 block、FASTQ 读写缓冲、序列化输出和第三方库内部空间。单个可变 context、cache 或文件句柄并发使用时由调用方同步。并发编码时每个在途任务独占一个输出 block。多个线程可同时读取同一个 block，待所有读取结束后再复用。模型和参考索引可在线程间共享。
+解码工作区与目标 cache 已有和新增的容量共用 `memory_limit_bytes` 预算。估算进程总内存时还要计入其他 cache、独立 block、I/O 缓冲、线程栈和第三方库内部空间。单个可变 context、cache 或文件句柄并发使用时由调用方同步。并发编码时每个在途任务独占一个输出 block。多个线程可同时读取同一个 block，待所有读取结束后再复用。模型和参考索引可在线程间共享。
 
 ## 3.2 独立块与校验
 
@@ -178,7 +176,7 @@ qzip_status_t fill_example(qzip_cache_t *cache, qzip_error_t *error)
 | `qzip_block_get_info` | 复制 codec、记录数、编码和解码字节数及可选统计。`encoded_bytes` 包含 512 字节 DATA 头。`refer_md5` 保存有参编码使用的 `.pac` 文件摘要，无参时全为零。 |
 | `qzip_block_get_stream` | 用 `QZIP_STREAM_NAME`、`QZIP_STREAM_SEQUENCE` 或 `QZIP_STREAM_QUALITY` 借用一列的压缩字节及长度。 |
 | `qzip_block_export` | 先以 `buffer = NULL` 查询所需大小，再分配调用方缓冲并传入容量，得到单成员、单 DATA 的完整归档。 |
-| `qzip_block_parse` | 读入恰含一个成员、一个 DATA 和一个最终 END 的完整字节串，检查边界、限制和压缩校验和，并复制 DATA 到独立 block。 |
+| `qzip_block_parse` | 读入恰含一个成员、一个 DATA 和一个最终 END 的完整字节串，检查结构、长度、资源限制和 END 统计，并复制 DATA 到独立 block。 |
 | `qzip_block_verify` | 按 `flags` 校验一个 block，成功时将该块计入可选报告。浅层检查可传 `ctx = NULL` 采用默认限制。 |
 | `qzip_block_destroy` | 释放 block 及其压缩负载。所有压缩流视图在此失效。接受 `NULL`。 |
 
@@ -236,7 +234,7 @@ BIT2 和 BWT 可直接编码。参考编码先用 `QZIP_REFER_ENCODE` 加载索�
 | FASTQ 字节 | `qzip_read` | `qzip_write` | 读端将一块的解码 cache 序列化，按缓冲容量复制并保留剩余字节。写端增量解析，允许一次调用只提交一段记录。 |
 | 单条记录 | `qzip_read_record` | `qzip_write_record` | 读端返回借用视图。写端复制输入并自动攒批，返回后可复用原输入字段。 |
 | 记录批次 | `qzip_read_records` | `qzip_write_records` | 读端把记录复制到调用方的 cache。写端消费非空 cache 中的 reads，每次成功写一个 DATA。 |
-| 压缩块 | `qzip_read_block` | `qzip_write_block` | 读端填充已创建的 block 并校验结构和压缩 MD5。到达成员末尾或读取出错时，block 为空。写端借用已压缩 block，检查压缩 MD5、codec 配置和参考标识，再写入 DATA。 |
+| 压缩块 | `qzip_read_block` | `qzip_write_block` | 读端检查结构、长度和资源限制，填充已创建的 block。到达成员末尾或读取出错时，block 为空。写端检查结构、资源限制、codec 配置和参考标识，再写入 DATA。 |
 | 成员扫描 | `qzip_scan_member` | — | 消费当前成员直到 END，支持空成员。 |
 
 同一成员选用一种数据访问方式，切换会返回 `QZIP_ESTATE`。字节模式的实际传输量即使在返回错误时也可用于判断进度，有效读端上的零容量读取返回零字节。单条记录的借用视图在下次读取、切换成员或关闭句柄之前用完。批次读取在开始后清空目标 cache，最多拷贝 `max_records` 条，可跨 DATA。若成员结束时已经读到一些记录，本次返回 `QZIP_OK`，随后空批次才返回 `QZIP_EOF`。失败可能留下部分结果，目标 cache 超限时，导致追加失败的记录已从 reader 取出。应提前配置足够的 cache 容量。
@@ -290,7 +288,16 @@ qzip_status_t save_batch(const char *path, qzip_cache_t *batch,
 
 两个路径转换函数都要求输出路径尚不存在。转换失败时清理本次新建的输出。FASTQ 路径可用 `.gz` 或 `.bz2`，QZ 路径直接读写归档字节。
 
-三个整文件路径操作使用 `options.thread_count`。设为 1 时直接在调用线程上处理。设为 2 到 256 时，编码、解码和深度校验的每个 worker 持有独立上下文，待处理的批次或块最多为 worker 数。调用线程顺序读入、按提交顺序取回结果并写出或计数。每个任务槽在结果用完后清空 block 和 cache，并保留已分配的缓冲供下一批复用。遇到较晚的读取错误时，先处理此前已提交的任务，以保留按输入顺序的结果和错误位置。函数返回前会等待所有 worker 退出。总工作区用量可能随并行数增长。其他块和流接口在调用线程同步执行。[整文件任务调度](../src/api/pipeline.c)
+设 T 为 `options.thread_count`，0 按 1 处理。即使 T 为 1，整文件操作也会启动一个独立 reader 和 T 个 worker。编码、解码还会启动一个独立 writer。调用方等待所有线程退出后才返回。单块和流接口在调用线程同步执行。
+
+| 操作 | 每个输入槽，共 T + ceil(T / 4) 个 | 每个 worker，共 T 个 |
+| --- | --- | --- |
+| 编码 | FASTQ cache | 上下文、工作区、输出 block |
+| 解码 | QZ block | 上下文、工作区、输出 cache |
+| 浅验 | QZ block | 无编解码资源 |
+| 深验 | QZ block | 上下文、工作区、解码 cache |
+
+输入在最后一次访问后立即归还。writer 按输入顺序消费并确认后，worker 才可复用输出。校验按完成顺序回收输入，在成员边界等待本成员结束，按输入顺序报告首错和通过前缀。[整文件任务调度](../src/api/pipeline.c)
 
 先调用 `qzip_verify_report_init`。整文件和整流调用会替换报告内容，单块调用在成功时累加。归档校验失败时，`blocks_checked`、`records_checked` 和 `bytes_checked` 统计已通过的连续前缀，字节数包含这些 DATA 的头和压缩负载。`members_checked` 统计已开始校验的成员，可能包含校验失败的成员。当已有块通过或整体校验成功时，`checked_flags` 记录所选标志和隐含的 `QZIP_VERIFY_STRUCTURE`。无须计数时，报告可以传 `NULL`。
 
@@ -322,8 +329,8 @@ qziplib-<version>/
 │   │   ├── amd64/     libqzip.a, libqzip*.dylib
 │   │   └── arm64/     libqzip.a, libqzip*.dylib
 │   └── windows/
-│       ├── amd64/     libqzip.a, libqzip.dll.a, libqzip-2.dll
-│       └── arm64/     libqzip.a, libqzip.dll.a, libqzip-2.dll
+│       ├── amd64/     libqzip.a, libqzip.dll.a, libqzip-3.dll
+│       └── arm64/     libqzip.a, libqzip.dll.a, libqzip-3.dll
 └── share/qziplib/
     ├── docs/
     ├── resource/
@@ -340,8 +347,8 @@ lib/linux/amd64/
 │   ├── QziplibTargets.cmake
 │   └── QziplibTargets-release.cmake
 ├── libqzip.a
-├── libqzip.so -> libqzip.so.2
-├── libqzip.so.2 -> libqzip.so.<version>
+├── libqzip.so -> libqzip.so.3
+├── libqzip.so.3 -> libqzip.so.<version>
 ├── libqzip.so.<version>
 ├── pkgconfig/qzip.pc
 ├── qziplib/
@@ -361,13 +368,13 @@ lib/linux/amd64/
 Windows 下测量程序名为 `quality_order_block.exe`。拟合脚本需要 Python 3.9 及以上版本，
 复制 `complex_model.py` 时请将 `quality_model/` 保留在同一目录。
 
-Linux 和 macOS 的 ABI 2 运行库名分别为 `libqzip.so.2` 和 `libqzip.2.dylib`，部署时请保留符号链接。
-Windows 使用 MinGW 导入库 `libqzip.dll.a` 链接，运行时部署 `libqzip-2.dll`。
+Linux 和 macOS 的 ABI 3 运行库名分别为 `libqzip.so.3` 和 `libqzip.3.dylib`，部署时请保留符号链接。
+Windows 使用 MinGW 导入库 `libqzip.dll.a` 链接，运行时部署 `libqzip-3.dll`。
 
 ## 5.2 接入自己的项目
 
 应用通过 SDK 根目录的统一 CMake 入口选择库。将解压目录加入 `CMAKE_PREFIX_PATH`，
-`find_package(Qziplib 0.1.0 CONFIG REQUIRED)` 就会根据应用的**目标平台和编译器架构**
+`find_package(Qziplib 0.1.2 CONFIG REQUIRED)` 就会根据应用的**目标平台和编译器架构**
 加载对应库。交叉编译时由目标工具链声明平台和架构。macOS 每个构建目录配置一个目标架构。
 
 ### 5.2.1 C 项目
@@ -379,7 +386,7 @@ Windows 使用 MinGW 导入库 `libqzip.dll.a` 链接，运行时部署 `libqzip
 cmake_minimum_required(VERSION 3.18)
 project(MyApp LANGUAGES C)
 
-find_package(Qziplib 0.1.0 CONFIG REQUIRED)
+find_package(Qziplib 0.1.2 CONFIG REQUIRED)
 add_executable(my_app main.c)
 target_compile_features(my_app PRIVATE c_std_99)
 
@@ -398,6 +405,7 @@ endif()
 int main(void)
 {
     puts(qzip_version());
+    puts(qzip_format_version());
     return 0;
 }
 ```
@@ -412,7 +420,7 @@ FASTQ cache，并用 `qzip::Status` 检查结果。`Cache` 对象离开作用域
 cmake_minimum_required(VERSION 3.18)
 project(MyApp LANGUAGES CXX)
 
-find_package(Qziplib 0.1.0 CONFIG REQUIRED)
+find_package(Qziplib 0.1.2 CONFIG REQUIRED)
 add_executable(my_app main.cpp)
 target_compile_features(my_app PRIVATE cxx_std_17)
 
@@ -443,18 +451,18 @@ int main()
 
 ### 5.2.3 构建与部署
 
-在所选示例的项目根目录解开 SDK 归档，例如运行 `tar -xzf qziplib-0.1.0.tar.gz`。
+在所选示例的项目根目录解开 SDK 归档，例如运行 `tar -xzf qziplib-0.1.2.tar.gz`。
 下列命令适用于 C 和 C++ 示例。默认通过 `Qziplib::Qziplib` 链接动态库，
 启用示例中的 `MY_APP_QZIPLIB_STATIC` 选项后，通过 `Qziplib::Static` 链接静态库。
 两个 CMake 目标都会传递头文件路径和所需的链接依赖。
 
 ```sh
 # Shared Qziplib
-cmake -S . -B build-shared "-DCMAKE_PREFIX_PATH=$PWD/qziplib-0.1.0"
+cmake -S . -B build-shared "-DCMAKE_PREFIX_PATH=$PWD/qziplib-0.1.2"
 cmake --build build-shared
 
 # Static Qziplib
-cmake -S . -B build-static "-DCMAKE_PREFIX_PATH=$PWD/qziplib-0.1.0" -DMY_APP_QZIPLIB_STATIC=ON
+cmake -S . -B build-static "-DCMAKE_PREFIX_PATH=$PWD/qziplib-0.1.2" -DMY_APP_QZIPLIB_STATIC=ON
 cmake --build build-static
 ```
 
@@ -466,7 +474,7 @@ Windows 预编译包使用 LLVM-MinGW UCRT。LLVM-MinGW 和 Ninja 已加入 PATH
 | amd64 | `-DCMAKE_C_COMPILER=x86_64-w64-mingw32-clang` | `-DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-clang++` |
 | arm64 | `-DCMAKE_C_COMPILER=aarch64-w64-mingw32-clang` | `-DCMAKE_CXX_COMPILER=aarch64-w64-mingw32-clang++` |
 
-部署使用 Qziplib 动态库的程序时，将同架构的 `libqzip-2.dll` 放到可执行文件旁。
+部署使用 Qziplib 动态库的程序时，将同架构的 `libqzip-3.dll` 放到可执行文件旁。
 该 DLL 静态链接 winpthreads。应用使用 `Qziplib::Static` 时，可在配置命令中加上
 `-DCMAKE_EXE_LINKER_FLAGS=-static`，把线程库一并链接进可执行文件。
 
@@ -474,7 +482,7 @@ Windows 预编译包使用 LLVM-MinGW UCRT。LLVM-MinGW 和 Ninja 已加入 PATH
 以 Linux AMD64 为例，可用以下命令取得编译和链接参数。
 
 ```sh
-PKG_CONFIG_PATH="$PWD/qziplib-0.1.0/lib/linux/amd64/pkgconfig" pkg-config --cflags --libs qzip
+PKG_CONFIG_PATH="$PWD/qziplib-0.1.2/lib/linux/amd64/pkgconfig" pkg-config --cflags --libs qzip
 ```
 
 使用静态库时，加入 `--static` 获取额外的依赖链接参数，并在链接器中选择静态库。

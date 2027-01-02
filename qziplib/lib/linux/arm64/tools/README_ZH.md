@@ -17,6 +17,8 @@ build/tools/quality_order_block --in CRR123456.fastq.gz --out out.csv --blocks 4
 python3 build/tools/complex_model.py --input out.csv
 ```
 
+Linux 发布包中的 `quality_order_block` 为全静态可执行文件。上述默认构建使用内置依赖（`BUNDLED`），需要工具链提供 `libc.a` 和 `libm.a`。使用 `SYSTEM` 依赖或启用 Sanitizer 时，CMake 不强制全静态链接。
+
 两个工具都可在目标系统的任意目录独立运行。常规安装命令 `cmake --install build --prefix prefix` 将它们安装到 `prefix/bin/`。Windows 下测量程序名为 `quality_order_block.exe`。
 
 训练时用默认的 `--orders 2-16` 依次向同一个 CSV 追加多个 run。不同阶数范围的结果分文件保存。脚本会跳过未测齐 15 个阶数的行。小样本冒烟测试可加 `--min-sym 1`，实际测量至少需要两个符号。每次留出一组后，训练集至少需要 50 行才会计算该组的验证结果。另取一份 FASTQ 验证拟合结果。

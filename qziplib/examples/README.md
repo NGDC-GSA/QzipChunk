@@ -135,6 +135,13 @@ cmp examples/data/reads.fastq "$pipeline_dir/cpp.fastq"
 ```
 
 The C example performs deep file validation between its encode/decode loops;
-the C++ example demonstrates explicit deep block validation. Public block
-reads and codec calls validate their own inputs, so explicit composition can
-repeat a checksum check. Internal whole-file helpers avoid that repetition.
+the C++ example uses the output of deep block verification directly.
+ABI 3 block reads, parsing and writes check structure only. Decoding or
+deep verification checks compressed and decoded data once. When forwarding
+external blocks without decoding, verify them with `QZIP_VERIFY_COMPRESSED`
+before writing.
+
+With ABI 3, pass the destination cache after the block to `qzip_block_verify`
+and `Context::Verify`. Decoded verification returns records in that cache.
+Read them before the next decode or deep verification. A failed decode clears
+the records and keeps capacity for reuse. Shallow checks leave the cache intact.

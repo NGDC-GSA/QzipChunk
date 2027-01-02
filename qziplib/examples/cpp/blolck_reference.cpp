@@ -64,8 +64,7 @@ int main(int argc, char **argv)
 
         qzip::Cache output;
         Require(output.Create());
-        Require(decoder.Verify(block, QZIP_VERIFY_COMPRESSED | QZIP_VERIFY_DECODED));
-        Require(decoder.Decompress(block, &output));
+        Require(decoder.Verify(block, &output, QZIP_VERIFY_DECODED));
 
         qzip_record_t restored{};
         Require(output.Get(0, &restored));

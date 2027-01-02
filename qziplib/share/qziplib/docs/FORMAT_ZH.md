@@ -20,6 +20,11 @@
 | 340 | 4 | 修改时间 |
 | 344 | 680 | 扩展空间 |
 
+成员头的 `format_version` 依次存放主版本、次版本、修订号和保留字节（写入 0）。
+写入端使用 `QZIP_FORMAT_MAJOR`、`QZIP_FORMAT_MINOR` 和 `QZIP_FORMAT_STAGE`。
+读取端只检查主、次版本是否分别匹配，任一不匹配就返回 `QZIP_EUNSUPPORTED`。
+用 `qzip_get_member_info()` 读取当前成员的 `version[4]`。要查询运行库写出的格式版本，请调用 `qzip_format_version()`。
+
 每个新成员的参考序列注册标识符和修改时间默认为零。写端启用 `QZIP_ENCODE_TIMESTAMP` 后，成员开始时的 Unix 秒数写入偏移 340。`qzip_get_member_info` 通过 `refer_id`、`refer_name` 和 `refer_md5` 返回注册标识符、参考文件名和第 4 个摘要槽中的 PAC 摘要。读端报告 `QZIP_FIDELITY_UNKNOWN`。输入保真策略由编码端决定。同一归档的各成员须使用相同的编解码配置和参考数据摘要。
 
 ## DATA 和 END
@@ -48,6 +53,6 @@ END 的负载为空，三个统计值须与已读到的 DATA 记录相符。带�
 
 ## 独立压缩块
 
-`qzip_block_export` 写出一个完整归档，其中恰好有一个成员、一个 DATA 和一个最终 END。`qzip_block_parse` 校验记录布局、资源限制和压缩校验和。解析结果写入已创建的 block，其字节缓冲可继续复用。
+`qzip_block_export` 写出一个完整归档，其中恰好有一个成员、一个 DATA 和一个最终 END。`qzip_block_parse` 校验记录布局、资源限制和 END 统计。块传输原样保留摘要。使用 `qzip_block_verify` 或 `qzip_block_decompress` 校验负载。解析结果写入已创建的 block，其字节缓冲可继续复用。
 
 `qzip_block_get_stream` 返回指定压缩列的借用视图。`qzip_write_block` 将 DATA 记录追加到配置匹配的成员，并更新该成员的统计值。

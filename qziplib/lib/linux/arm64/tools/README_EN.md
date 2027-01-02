@@ -28,6 +28,11 @@ build/tools/quality_order_block --in CRR123456.fastq.gz --out out.csv --blocks 4
 python3 build/tools/complex_model.py --input out.csv
 ```
 
+Linux releases ship a fully static `quality_order_block`. The default Linux
+build above uses `BUNDLED` dependencies and requires `libc.a` and `libm.a`
+from the toolchain. With `SYSTEM` dependencies or sanitizers enabled, CMake
+leaves runtime linkage to the toolchain.
+
 Both tools run from any directory on the target system. A regular
 `cmake --install build --prefix prefix` installs them in `prefix/bin/`.
 Use `quality_order_block.exe` on Windows.

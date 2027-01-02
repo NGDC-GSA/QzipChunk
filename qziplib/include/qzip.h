@@ -54,7 +54,7 @@ extern "C" {
 /* Release version */
 #define QZIPLIB_VERSION_MAJOR 0
 #define QZIPLIB_VERSION_MINOR 1
-#define QZIPLIB_VERSION_STAGE 0
+#define QZIPLIB_VERSION_STAGE 2
 #define QZIPLIB_STRINGIFY_IMPL(value) #value
 #define QZIPLIB_STRINGIFY(value) QZIPLIB_STRINGIFY_IMPL(value)
 #define QZIPLIB_VERSION_STRING                                  \
@@ -63,8 +63,18 @@ extern "C" {
     "." QZIPLIB_STRINGIFY(QZIPLIB_VERSION_STAGE)
 
 
+/* QZ archive format written by this SDK, independent of the SDK release. */
+#define QZIP_FORMAT_MAJOR 1
+#define QZIP_FORMAT_MINOR 1
+#define QZIP_FORMAT_STAGE 1
+#define QZIP_FORMAT_STRING                                      \
+    QZIPLIB_STRINGIFY(QZIP_FORMAT_MAJOR)                        \
+    "." QZIPLIB_STRINGIFY(QZIP_FORMAT_MINOR)                    \
+    "." QZIPLIB_STRINGIFY(QZIP_FORMAT_STAGE)
+
+
 /** @brief C ABI compatibility number, independent of the release version. */
-#define QZIPLIB_ABI_VERSION 2u
+#define QZIPLIB_ABI_VERSION 3u
 
 /*!
  * @brief Get the SDK release version of the linked library.
@@ -80,7 +90,15 @@ QZIP_API const char *qzip_version(void);
 QZIP_API uint32_t qzip_abi_version(void);
 
 
-/* Sized descriptor contract (ABI 2).
+/*!
+ * @brief Get the QZ archive format version written by the linked library.
+ * @return A borrowed, NUL-terminated version string with library lifetime.
+ * @see qzip_get_member_info for the version stored in a specific member.
+ */
+QZIP_API const char *qzip_format_version(void);
+
+
+/* Sized descriptor contract (ABI 3).
  * Pass sizeof the caller's allocation. It must hold the full public type and fit in uint32_t.
  * Valid initializers preserve the declared size and leave any extra trailing bytes untouched.
  * Invalid sizes clear struct_size when the supplied storage holds at least that field.
@@ -129,7 +147,7 @@ typedef struct qzip_error {
  *
  * @param[out] error Destination diagnostic structure; NULL is permitted.
  * @param[in] struct_size Allocated destination size; pass sizeof(*error).
- * @note The ABI 2 sized descriptor contract applies.
+ * @note The ABI 3 sized descriptor contract applies.
  */
 QZIP_API void qzip_error_init(qzip_error_t *error, size_t struct_size);
 
@@ -247,14 +265,18 @@ typedef struct qzip_record {
 
 /*!
  * @brief Encoder configuration, decoder resources and resource limits.
- * @note Initialize with qzip_option_init, then assign the desired public fields before creating a context/file.
- *     Contexts/files copy options and retain supplied resources; this value alone
- *     does not retain them. Caches copy fidelity/limits without retaining resources. Encoder settings are checked
- *     when opening a QZ writer or encoding a block; decoding uses codec/BWT settings from compressed metadata.
- * @note thread_count configures only compress_file, decompress_file and verify_file. Other APIs remain synchronous
- *     on the calling thread. Zero selects one worker.
- * @note memory_limit_bytes bounds each codec/reference workspace rather than total process memory. Cache, serialized
- *     output and private third-party allocations have separate lifetimes and limits.
+ * @note Initialize with qzip_option_init before setting individual fields. Options borrow the reference and
+ *     model. Codec contexts and QZ streams retain them. FASTQ streams and caches copy the policy and limits
+ *     without retaining resources.
+ * @note Opening a QZ writer or encoding a block checks the encoder settings. Decoding uses the codec and
+ *     BWT chunk size from the compressed metadata.
+ * @note thread_count sets the worker count for qzip_compress_file, qzip_decompress_file and qzip_verify_file.
+ *     Zero selects one worker. Each call also starts a reader thread and, except for verification, a writer
+ *     thread. Each call joins all started threads before returning. Block and stream operations run on
+ *     the calling thread.
+ * @note memory_limit_bytes applies to each codec or reference workspace. Decoding counts both the codec arena
+ *     and the full retained capacity of the destination cache. Other input buffers, serialized blocks, I/O
+ *     buffers and private third-party allocations are outside this budget.
  */
 typedef struct qzip_option {
     uint32_t struct_size;  /**< Initialized structure size in bytes. */
@@ -265,7 +287,7 @@ typedef struct qzip_option {
     uint64_t max_block_bytes;    /**< Record-batch/encoded-payload byte limit; default 256 MiB. */
     uint64_t max_record_bytes;   /**< Maximum complete FASTQ record bytes; default 8 MiB. */
     uint64_t memory_limit_bytes; /**< Codec workspace budget; default 512 MiB; zero disables it. */
-    qzip_refer_t *reference; /**< Borrowed reference resource, or NULL; retained on context/file creation. */
+    qzip_refer_t *reference;     /**< Borrowed reference index, or NULL if unused. */
     qzip_model_t *model;         /**< Borrowed quality model, or NULL for the embedded model. */
     uint64_t thread_count;       /**< Whole-file codec workers: 1..256; default 1; zero also selects 1. */
     uint64_t encode_flags;       /**< QZIP_ENCODE_STATS and/or QZIP_ENCODE_TIMESTAMP. Default zero. */
@@ -538,7 +560,9 @@ QZIP_API void qzip_fastq_abort(qzip_fastq_t *file);
  * @{
  */
 
-/*! @brief One read-name field as reported by the QZ encoder. */
+/*!
+ * @brief Encoding method and payload size for one read-name field.
+ */
 typedef struct qzip_name_field {
     uint32_t method;        /**< QZ name field encoding method ID. */
     uint32_t encoded_bytes; /**< Field payload length, excluding the name stream directory. */
@@ -594,7 +618,7 @@ typedef struct qzip_verify_report {
  *
  * @param[out] info Destination structure; NULL is permitted.
  * @param[in] struct_size Allocated destination size; pass sizeof(*info).
- * @note The ABI 2 sized descriptor contract applies.
+ * @note The ABI 3 sized descriptor contract applies.
  */
 QZIP_API void qzip_block_info_init(qzip_block_info_t *info, size_t struct_size);
 
@@ -603,7 +627,7 @@ QZIP_API void qzip_block_info_init(qzip_block_info_t *info, size_t struct_size);
  *
  * @param[out] report Destination structure; NULL is permitted.
  * @param[in] struct_size Allocated destination size; pass sizeof(*report).
- * @note The ABI 2 sized descriptor contract applies.
+ * @note The ABI 3 sized descriptor contract applies.
  */
 QZIP_API void qzip_verify_report_init(qzip_verify_report_t *report, size_t struct_size);
 
@@ -681,27 +705,32 @@ QZIP_API qzip_status_t qzip_block_export(
  * @param[out] error Initialized caller-owned diagnostics, or NULL to omit details; meaningful on failure.
  * @return QZIP_OK on success; a negative QZIP_E* status on failure.
  * @note Validates the member header, limits and stream lengths before allocating the block payload.
- *     Checks compressed checksums and requires the input to end at the final END record.
+ *     Requires a final END at the input boundary. Payload checksums are deferred to qzip_block_verify
+ *     or qzip_block_decompress. Use QZIP_VERIFY_COMPRESSED before forwarding untrusted blocks.
  *     The caller can free the input bytes after parsing.
  */
 QZIP_API qzip_status_t qzip_block_parse(
     const void *data, size_t size, const qzip_option_t *limits, qzip_block_t *out, qzip_error_t *error);
 
 /*!
- * @brief Check block structure, compressed checksums and optionally decoded content.
+ * @brief Check block structure and the requested compressed or decoded checksums.
  *
  * @param[in,out] ctx Codec context; required for QZIP_VERIFY_DECODED, otherwise may be NULL.
  * @param[in] block Source block; remains unchanged.
- * @param[in] flags Nonzero bitwise OR of QZIP_VERIFY_STRUCTURE, COMPRESSED and DECODED.
+ * @param[in,out] cache Required destination for QZIP_VERIFY_DECODED, otherwise untouched and may be NULL.
+ * @param[in] flags Nonzero combination of QZIP_VERIFY_STRUCTURE, QZIP_VERIFY_COMPRESSED and QZIP_VERIFY_DECODED.
  * @param[in,out] report Initialized report to accumulate successful block checks, or NULL.
  * @param[out] error Initialized caller-owned diagnostics, or NULL to omit details; meaningful on failure.
  * @return QZIP_OK on success; a negative QZIP_E* status on failure.
- * @note Every request checks structure. QZIP_VERIFY_COMPRESSED also checks compressed-stream MD5s.
- *     QZIP_VERIFY_DECODED includes both checks and verifies decoded content. Decoded reference blocks need a
- *     matching index.
+ * @note Every request checks structure. QZIP_VERIFY_COMPRESSED also verifies the MD5 of each compressed stream.
+ *     QZIP_VERIFY_DECODED includes both checks and verifies decoded content. Reference blocks need a matching
+ *     index for decoding.
+ * @note QZIP_VERIFY_DECODED invalidates borrowed views of @p cache on entry. Success leaves readable records.
+ *     Failure clears the records while retaining capacity. Only successful blocks update @p report.
  */
 QZIP_API qzip_status_t qzip_block_verify(
-    qzip_ctx_t *ctx, const qzip_block_t *block, uint32_t flags, qzip_verify_report_t *report, qzip_error_t *error);
+    qzip_ctx_t *ctx, const qzip_block_t *block, qzip_cache_t *cache, uint32_t flags,
+    qzip_verify_report_t *report, qzip_error_t *error);
 
 /*!
  * @brief Release an independent compressed block and its bytes.
@@ -763,14 +792,14 @@ QZIP_API qzip_status_t qzip_block_compress(
     qzip_ctx_t *ctx, qzip_cache_t *cache, qzip_block_t *out, qzip_error_t *error);
 
 /*!
- * @brief Decode and verify a block into a replacement record batch.
+ * @brief Decode a compressed block directly into an existing cache and verify its contents.
  *
  * @param[in,out] ctx Reusable context; matching reference required for reference blocks.
  * @param[in] input Compressed block; remains unchanged.
- * @param[in,out] output Existing cache replaced only on success; its own validation limits also apply.
+ * @param[in,out] output Destination cache. The stricter context and cache record and block limits apply.
  * @param[out] error Initialized caller-owned diagnostics, or NULL to omit details; meaningful on failure.
  * @return QZIP_OK on success; a negative QZIP_E* status on failure.
- * @note On failure, prior output records remain intact. Success invalidates borrowed output views and sets
+ * @note Borrowed output views expire on entry. Failure empties the cache and retains capacity. Success sets
  *     every line length and byte count so the cache can be compressed again. Decode uses the input metadata.
  */
 QZIP_API qzip_status_t qzip_block_decompress(
@@ -903,7 +932,7 @@ typedef struct qzip_member_info {
     uint64_t payload_bytes;    /**< DATA payload processed so far, excluding all headers. */
 
     char name[128];            /**< NUL-terminated member name, at most 127 bytes. */
-    uint8_t version[4];        /**< Four version bytes from the member header. */
+    uint8_t version[4];        /**< QZ format version from the member header (major, minor, stage, reserved). */
     uint32_t modify_time;      /**< Member timestamp in Unix seconds, zero if unspecified. */
 
     /* Reference information */
@@ -917,7 +946,7 @@ typedef struct qzip_member_info {
  *
  * @param[out] info Destination structure; NULL is permitted.
  * @param[in] struct_size Allocated destination size; pass sizeof(*info).
- * @note The ABI 2 sized descriptor contract applies.
+ * @note The ABI 3 sized descriptor contract applies.
  */
 QZIP_API void qzip_member_info_init(qzip_member_info_t *info, size_t struct_size);
 
@@ -1049,7 +1078,9 @@ QZIP_API qzip_status_t qzip_write_records(qzip_file_t *file, qzip_cache_t *input
  * @param[in,out] out Created reusable block. Each read invalidates views and leaves the block empty on EOF/failure.
  * @param[out] error Initialized caller-owned diagnostics, or NULL to omit details; meaningful on failure.
  * @return QZIP_OK when data is returned, QZIP_EOF at the current member end, or a negative QZIP_E* status.
- * @note Validates metadata and compressed checksums.
+ * @note Checks framing, lengths and limits only. Success includes the block in the member totals even
+ *     if the payload is corrupt. Use qzip_block_verify with QZIP_VERIFY_COMPRESSED before forwarding
+ *     untrusted blocks. Decoding and deep verification already check the compressed streams.
  */
 QZIP_API qzip_status_t qzip_read_block(qzip_file_t *file, qzip_block_t *out, qzip_error_t *error);
 
@@ -1060,8 +1091,9 @@ QZIP_API qzip_status_t qzip_read_block(qzip_file_t *file, qzip_block_t *out, qzi
  * @param[in] block Borrowed compressed block; remains unchanged.
  * @param[out] error Initialized caller-owned diagnostics, or NULL to omit details; meaningful on failure.
  * @return QZIP_OK on success; a negative QZIP_E* status on failure.
- * @note Checks compressed checksums and the source member's codec configuration and reference identity
- *     against the target member. A reference-coded member may contain BIT2 blocks. Finalize with finish/close.
+ * @note Checks structure, limits, codec configuration and reference identity. Writes payload bytes and
+ *     stored checksums unchanged. Verify externally supplied blocks before writing. A reference-coded
+ *     member may contain BIT2 blocks. Finalize with finish/close.
  */
 QZIP_API qzip_status_t qzip_write_block(qzip_file_t *file, const qzip_block_t *block, qzip_error_t *error);
 
@@ -1077,6 +1109,8 @@ QZIP_API qzip_status_t qzip_get_member_info(const qzip_file_t *file, qzip_member
 
 /*!
  * @brief Consume a fresh member through END with bounded sequential reads.
+ * @param[in,out] file QZ reader positioned at the start of an unread member.
+ * @param[out] error Optional initialized diagnostics.
  * @return QZIP_OK at a structurally consistent END or a negative status on failure.
  * @note Checks DATA framing, truncation and END totals. Skips payload checksums and decoding.
  *     Query qzip_get_member_info for final totals, then call
@@ -1177,8 +1211,8 @@ QZIP_API void qzip_abort(qzip_file_t *file);
  * @param[out] error Initialized caller-owned diagnostics, or NULL to omit details; meaningful on failure.
  * @return QZIP_OK on success; a negative QZIP_E* status on failure.
  * @note On failure, removes its newly created output. Does not overwrite existing paths.
- *     thread_count workers compress blocks independently; output retains FASTQ input order. This call joins all
- *     workers before returning, including on failure. A value of 1 creates no worker threads.
+ * @note Workers compress blocks independently. The writer preserves FASTQ input order.
+ *     Even with one worker, the call joins the reader, worker and writer threads before returning.
  */
 QZIP_API qzip_status_t qzip_compress_file(
     const char *input, const char *output, const qzip_option_t *options, qzip_error_t *error);
@@ -1193,8 +1227,8 @@ QZIP_API qzip_status_t qzip_compress_file(
  * @return QZIP_OK on success; a negative QZIP_E* status on failure.
  * @note Multi-member input returns QZIP_EUNSUPPORTED; use the member APIs instead. Existing paths are rejected and a
  *     newly created output is removed on failure.
- *     thread_count workers decode blocks independently; FASTQ output retains archive block/record order. All workers
- *     are joined before return. A value of 1 creates no worker threads.
+ * @note Workers decode blocks independently. The writer preserves archive block and record order.
+ *     Even with one worker, the call joins the reader, worker and writer threads before returning.
  */
 QZIP_API qzip_status_t qzip_decompress_file(
     const char *input, const char *output, const qzip_option_t *options, qzip_error_t *error);
@@ -1208,10 +1242,10 @@ QZIP_API qzip_status_t qzip_decompress_file(
  * @param[out] report Initialized report receiving this operation's counters, or NULL.
  * @param[out] error Initialized caller-owned diagnostics, or NULL to omit details; meaningful on failure.
  * @return QZIP_OK on success; a negative QZIP_E* status on failure.
- * @note Reports can describe partial progress on failure. Decoded reference checks need a matching reference. Unlike
- *     block verification, this function replaces report counters.
- *     thread_count workers check blocks independently. Report counters and failures are committed in input order;
- *     partial counters cover only the verified prefix. All workers are joined before return.
+ * @note Workers check blocks independently. Decoded reference checks require a matching reference index.
+ *     The call joins the reader and all workers before returning.
+ * @note This call replaces the report counters. Failures are reported in input order and the counters
+ *     cover only the verified prefix.
  */
 QZIP_API qzip_status_t qzip_verify_file(
     const char *path, uint32_t flags, const qzip_option_t *options, qzip_verify_report_t *report, qzip_error_t *error);

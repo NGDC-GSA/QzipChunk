@@ -1,13 +1,34 @@
 # Qziplib
 
 Qziplib is a C/C++ SDK for FASTQ compression, decompression and integrity
-verification. SDK **0.1.0** uses C ABI **2** and QZ archive format **1.1.1**.
+verification.
 
-File and block APIs use the same codecs in `src/core/`. The library owns the
-algorithms and format rules. Applications such as the Qzip CLI can
-provide their own queues and worker pools around SDK contexts and blocks.
-Whole-file compression, decompression and verification also provide bounded
-block workers configured by options.thread_count.
+__SDK Name: Qziplib__<br>
+__SDK Version: v0.1.2__<br>
+__C ABI Version: 3__<br>
+__QZ Format Version: v1.1.1__<br>
+__Platform: Linux / macOS / Windows__<br>
+__Architecture: x86_64 / arm64__<br>
+__Author: xiaolong zhang__<br>
+__Email: xiaolongzhang2015@163.com__<br>
+__Create Date: 2026-12-11__<br>
+__Update Date: 2027-01-02__
+
+## Build Requirements
+
+- **Library** — CMake 3.18+, a C11 compiler (GCC, Clang or Apple Clang)
+  and POSIX threads. On Windows, use a MinGW-compatible toolchain with winpthreads.
+- **Examples and tests** — A C++17 compiler is required for both. The default
+  standalone build includes examples. Set `-DQZIPLIB_BUILD_EXAMPLES=OFF` for
+  a C-only build with tests disabled.
+- **Dependencies** — The default offline build bundles zlib-ng, bzip2,
+  libdeflate and libsais. With `-DQZIPLIB_DEPS_PROVIDER=SYSTEM`, install the
+  development packages for zlib, bzip2, libdeflate and libsais.
+- **Optional quality tools** — The sampler requires the static SDK. Python 3.9+
+  is required to run the model fitter or the quality tool tests.
+
+For applications linking the [prebuilt SDK](#using-the-prebuilt-sdk), use C99
+for the C API or C++17 for the C++ wrapper.
 
 ## Features
 
@@ -26,17 +47,99 @@ block workers configured by options.thread_count.
 The current data model is four-line FASTQ. BAM, CRAM and other omics formats
 are not implemented in this release.
 
+## Dependencies and compatibility
+
+The [release archive](https://github.com/NGDC-GSA/Qziplib/releases) contains
+headers, shared and static libraries, and examples for all six targets below.
+Extract the complete archive and keep its directory structure. To build the
+library yourself, see [Build and install](#build-and-install).
+
+### Using the prebuilt SDK
+
+- **Language** — Use a C99 compiler for `qzip.h` or a C++17 compiler for
+  `qzip.hpp`. The C++ wrapper is header-only and links to the same C library.
+- **Build tools** — The CMake examples use CMake 3.18 or later. The SDK also
+  provides pkg-config metadata. Neither tool is needed at runtime.
+- **Bundled dependencies** — The release includes zlib-ng, bzip2, libdeflate
+  and libsais. No separate development packages for these libraries are
+  required. The default quality model is embedded. Python is only needed
+  for optional tasks such as running the model fitter.
+- **Architecture** — Match the application's target CPU, including when
+  cross-compiling. Each platform ships 64-bit `amd64` (x86_64) and `arm64`
+  (AArch64) libraries. CMake detects the compiler target.
+
+| Target | Toolchain and release build | Deployment |
+| --- | --- | --- |
+| Linux | Use GCC or Clang targeting glibc. CI builds and tests on Ubuntu 22.04 with glibc 2.35. | Make `libqzip.so.3` available to the dynamic loader, for example through the application's RUNPATH. Check older systems as described below. |
+| macOS | Apple Clang with a macOS 12.0 deployment target. CI runs on macOS 15. | Configure one architecture per build directory (`x86_64` or `arm64`). Set the application's run path so `@rpath/libqzip.3.dylib` resolves. |
+| Windows | Use a MinGW-compatible toolchain. CI uses LLVM-MinGW UCRT 20250826. The CMake package rejects MSVC. | Link against `libqzip.dll.a` and put the matching `libqzip-3.dll` beside the executable. The DLL links winpthreads statically. |
+
+For shared builds, deploy the library from `lib/<platform>/<arch>/` with
+the application. Preserve the versioned symlinks and their targets on Linux
+and macOS. Use the same SDK release for headers, link libraries and runtime
+files. Qziplib 0.1.2 introduces **ABI 3**. Rebuild callers when upgrading
+from 0.1.1. Check `Qziplib_ABI_VERSION` in CMake or run
+`pkg-config --variable=abi_version qzip` to confirm the installed ABI.
+
+### Checking Linux compatibility
+
+CI verifies **glibc 2.35** on both Linux architectures. The oldest usable glibc
+depends on the symbols required by the actual binaries. Run the following
+from the extracted SDK root on the target system. Use `arm64` for AArch64.
+The second command requires `readelf` from binutils.
+
+```sh
+getconf GNU_LIBC_VERSION
+readelf --version-info lib/linux/amd64/libqzip.so.3 | grep 'GLIBC_'
+```
+
+If the library requires a newer `GLIBC_x.y` than the target provides, rebuild
+from source against the oldest glibc you support. For musl targets such as
+Alpine Linux, build with the target's own toolchain and libc. Check the final
+executable and its other libraries too, then test on the oldest target system.
+
+## Use from a CMake project
+
+Set `CMAKE_PREFIX_PATH` to the extracted SDK root or a local installation
+prefix. For example, configure your application with
+`cmake -S . -B build -DCMAKE_PREFIX_PATH=/absolute/path/to/qziplib-0.1.2`.
+In `CMakeLists.txt`, add the following after defining your application target.
+Replace `your_target` with its name.
+
+```cmake
+find_package(Qziplib 0.1.2 CONFIG REQUIRED)
+target_link_libraries(your_target PRIVATE Qziplib::Qziplib)
+```
+
+The release package selects the shared library by default. For static
+linking, replace `Qziplib::Qziplib` with `Qziplib::Static`. This target supplies
+`QZIPLIB_STATIC`, the private dependency archives and required system link
+flags. Copying `libqzip.a` alone omits dependencies. The final link determines
+which system runtimes the executable needs, including libc on Linux.
+
+For pkg-config, set `PKG_CONFIG_PATH` to
+`<sdk>/lib/<platform>/<arch>/pkgconfig` and run `pkg-config --cflags --libs qzip`.
+Adding `--static` lists private dependencies. Select the static archive
+explicitly if the linker also sees a shared library. For manual static
+linking on Windows, define `QZIPLIB_STATIC` when compiling the application
+so that `qzip.h` uses static declarations.
+
+To check the installation, build the bundled C and C++ examples from the
+extracted SDK root with the target toolchain selected:
+
+```sh
+cmake -S examples -B build/examples -DCMAKE_BUILD_TYPE=Release
+cmake --build build/examples --parallel 4
+```
+
+See [examples/README.md](examples/README.md) for run commands. The packaged
+SDK guides are in `share/qziplib/docs/`.
+
 ## Build and install
 
-The SDK requires CMake 3.18 or later and a C11 compiler. The build supports
-POSIX systems and Windows with a MinGW-compatible toolchain.
-The public C API remains compatible with C99. The library uses C11 thread-local
-state and atomic reference counts. Whole-file workers use POSIX threads;
-CMake resolves and propagates the platform thread dependency. Stream/cache/block
-APIs remain synchronous on the calling thread.
-The C++ examples and tests additionally require a C++17 compiler.
-
-The default standalone build includes the C and C++ examples.
+Check the [build requirements](#build-requirements) before configuring.
+The following commands build and install both shared and static libraries
+with the bundled dependencies and build the C and C++ examples.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -106,40 +209,11 @@ is `quality_order_block.exe`. Use the sampler from the same SDK as the encoder.
 
 ### GitHub Actions SDK
 
-**Build Private** always includes `tools/` and `static.sha256` alongside the
-static and shared libraries for all six targets. Each release contains one SDK archive.
-
-Download `qziplib-<version>.tar.gz` from GitHub Releases.
-The archive includes this project `README.md` at its root. The SDK guides are
-under `share/qziplib/docs/`. [Qziplib Releases](https://github.com/NGDC-GSA/Qziplib/releases)
-
-The package shares `include/qzip.h` and `include/qzip.hpp` across all six
-targets. Under `lib/`, Linux, macOS and Windows each have `amd64/` and `arm64/`
-directories with static and shared libraries and their matching dependencies.
-The archive includes C and C++ programs, sample data, and build instructions
-in `examples/` at the SDK root. Start with `examples/README.md`.
-
-Set `CMAKE_PREFIX_PATH` to the extracted SDK root. The single CMake package
-configuration selects the library directory from the application's target
-platform and compiler architecture. Link `Qziplib::Qziplib` for the shared
-library or `Qziplib::Static` for the static library. Configure each macOS
-architecture in its own build directory. For pkg-config, set
-`PKG_CONFIG_PATH` to `<sdk>/lib/<platform>/<arch>/pkgconfig`.
-
-CI builds and tests the Linux amd64 and arm64 libraries on Ubuntu 22.04
-with glibc 2.35. Linking `Qziplib::Static` includes Qziplib in your executable.
-Your application's final link determines which system libraries it requires.
-
-The Windows libraries use LLVM-MinGW UCRT 20250826. Use `libqzip.dll.a` at
-link time and place the matching `libqzip-2.dll` beside the application for
-deployment. The DLL links winpthreads statically.
-CI also builds a static consumer with `-static`.
-
-The [build matrix](.github/workflows/build_private.yml) uploads the SDK after each of
-the six matching runners tests the assembled package with both library types.
-The packaging script checks the binary formats and keeps shared-library
-version links in the tar archive.
-[Packaging script](.github/scripts/sdk_package.py) · [Package layout and project setup](docs/SDK_EN.md#51-sdk-package-layout)
+The [release workflow](.github/workflows/build_private.yml) builds and tests
+both library types for all six targets. Each target directory includes
+`tools/` and `static.sha256`. The [packaging script](.github/scripts/sdk_package.py)
+assembles one archive and checks the packaged libraries.
+See [Package layout and project setup](docs/SDK_EN.md#51-sdk-package-layout).
 
 ### Missing zlib-ng source header
 
@@ -167,24 +241,6 @@ cmake -S . -B build-arm64 -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_OSX_ARCHITECTURES=arm64
 cmake --build build-arm64 -j4
 ```
-
-## Use from a CMake project
-
-```cmake
-find_package(Qziplib 0.1.0 CONFIG REQUIRED)
-target_link_libraries(your_target PRIVATE Qziplib::Qziplib)
-
-# When both variants are installed, select the static library explicitly:
-# target_link_libraries(your_target PRIVATE Qziplib::Static)
-```
-
-Configure the application with `-DCMAKE_PREFIX_PATH=/path/to/install`.
-The distribution target described below creates an SDK package under `dist/`;
-that package directory can be used as the prefix directly. The installation directory is relocatable; CMake
-carries the static library's private dependencies.
-
-Alternatively, use `pkg-config --cflags --libs qzip`. Add `--static` for static
-linking.
 
 ## Generate the distribution directory
 
@@ -234,18 +290,13 @@ Qziplib has three processing modules: encode, decode and validate. Whole-file
 helpers and lower-level cache/block calls use the same implementation:
 
 ```text
-encode:   FASTQ read_cache -> block_encode_process -> QZ write_block
-decode:   QZ read_block    -> block_decode_process -> FASTQ write_cache
-validate: QZ read_block    -> block_valid_process  -> verification report
+encode:   FASTQ cache -> qzip_block_compress   -> ordered QZ DATA
+decode:   QZ DATA     -> qzip_block_decompress -> ordered FASTQ
+validate: QZ DATA     -> qzip_block_verify     -> verified prefix
 ```
 
-The public functions are named `qzip_block_compress`, `qzip_block_decompress`
-and `qzip_block_verify`; the original processing functions remain in `src/core`.
-`src/api/encode.c`, `decode.c` and `validate.c` contain the corresponding whole-file
-loops. There is one FASTQ cache representation, shared with the core codecs.
-The library owns algorithms and formats; an application owns command-line
-parsing and any custom scheduling. The three whole-file helpers can schedule
-their own block workers; low-level APIs remain available for caller-owned pools.
+`src/api/pipeline.c` handles path-based operations. The block and stream
+interfaces can also be used with application-managed queues.
 
 Options are editable public fields. Initialization supplies defaults; assign
 fields before creating a context or opening a stream:
@@ -323,6 +374,22 @@ optional RAII wrappers. No private or third-party headers are required.
 | Structure-only member scan | `qzip_scan_member` followed by `qzip_next_member` |
 | Reference indexes and quality models | `qzip_refer_*`, `qzip_model_*` |
 
+### Block verification in 0.1.2
+
+`qzip_read_block`, `qzip_block_parse` and `qzip_write_block` check structure
+and preserve the stored MD5 digests. A successful read can still contain a
+damaged payload. Choose one path for each block to avoid repeating MD5 work.
+
+| Goal | Call after reading or parsing a block |
+| --- | --- |
+| Copy or merge external blocks | Call `qzip_block_verify(NULL, block, NULL, QZIP_VERIFY_COMPRESSED, NULL, error)` and write or export only on `QZIP_OK`. |
+| Decode records | Call `qzip_block_decompress(ctx, block, cache, error)` directly. It checks compressed streams and decoded fields. |
+| Decode records and update a verification report | Call `qzip_block_verify(ctx, block, cache, QZIP_VERIFY_DECODED, report, error)`. On success, read the records directly from `cache`. |
+
+Both decode paths check the name, sequence and quality streams before
+decoding and the three reconstructed fields afterwards. An MD5 mismatch
+returns `QZIP_ECHECKSUM`.
+
 See [examples/README.md](examples/README.md) for build and run commands.
 The [C examples](examples/c/) cover whole-file and memory-block operations;
 the [C++ examples](examples/cpp/) cover record reading and serialized blocks.
@@ -348,17 +415,20 @@ A freshly opened reader can verify the entire stream with `qzip_verify_stream`.
 See the archive format for member and record layouts. [English](docs/FORMAT_EN.md) · [Chinese](docs/FORMAT_ZH.md)
 
 All operations return only after their requested work completes.
-qzip_compress_file, qzip_decompress_file and qzip_verify_file use
-options.thread_count codec workers when it is greater than one. Each worker
-owns its context. At most that many cache/block tasks are in flight; the calling
-thread performs transport I/O and consumes results in input order. Verification
-reports describe the successfully verified prefix even on failure. All worker
-threads are joined before the helper returns.
+For `qzip_compress_file`, `qzip_decompress_file` and `qzip_verify_file`,
+`thread_count` selects T workers (1 to 256, zero selects one). Even at T = 1,
+one additional reader handles input. Compression and decompression also
+start a writer. The caller joins all threads before returning.
 
-The default value of one processes blocks on the calling thread and creates no
-worker threads. Zero also selects one. The thread count excludes the calling I/O thread when workers are used.
-memory_limit_bytes applies to each context; queued caches/blocks and vendor
-allocations are additional memory, so peak usage grows with worker count.
+The reader shares T + ceil(T / 4) input slots with the workers. Each slot
+owns one FASTQ cache for compression or one block for reading QZ. Workers
+return inputs after their last use. Each worker retains its output block
+or decoded cache until the writer consumes it in order. Verification needs
+no writer. It returns the verified prefix up to the first error in input order.
+Shallow verification allocates neither contexts nor caches. Deep verification
+uses one decoder and one cache per worker. The per-context budget includes
+retained and newly allocated decode cache storage. Allow extra memory for
+input blocks, I/O, thread stacks and third-party allocations.
 
 Stream/cache/block APIs never schedule workers. Applications can continue to
 supply their own pools around independent contexts. Mutable handles require
@@ -371,15 +441,23 @@ caller synchronization; immutable models and references can be shared.
 The runtime version string, CMake project version, shared-library version and
 installed package metadata derive from those definitions.
 
+The same header defines `QZIP_FORMAT_MAJOR`, `QZIP_FORMAT_MINOR` and
+`QZIP_FORMAT_STAGE`. Their combined string is `QZIP_FORMAT_STRING`.
+Call `qzip_format_version()` (SDK 0.1.1 or later) to query the format written
+by the linked library. To inspect an existing archive, use
+`qzip_get_member_info()` and read `qzip_member_info_t.version`.
+
 During 0.x development, CMake package compatibility is declared within the
 same minor release series. The shared-library ABI version is tracked separately.
-When moving from 0.0.1, update versioned CMake requests to 0.1.0 and rebuild
-and relink all consumers with matching ABI 2 headers and libraries. Use a
-clean installation directory. The runtime names are `libqzip.so.2` on Linux,
-`libqzip.2.dylib` on macOS and `libqzip-2.dll` on Windows. ABI 1 binaries
-require their original library.
+ABI 3 adds a destination cache to `qzip_block_verify` and `Context::Verify`.
+Deep verification returns the records in this cache. Decode and deep verification
+invalidate previous views on entry and leave the cache empty on failure.
+Shallow verification leaves it unchanged. Install into a clean directory and
+rebuild all consumers with matching headers and libraries. Deploy `libqzip.so.3`
+on Linux, `libqzip.3.dylib` on macOS or `libqzip-3.dll` on Windows. Existing
+ABI 1 and ABI 2 binaries require their original libraries.
 
-Use the full structure size with each initializer. The new member layout
+Use the full structure size with each initializer. The member layout
 includes `payload_bytes`, `version`, `modify_time`, `refer_id`, `refer_name`
 and `refer_md5`. Block metadata uses `refer_md5` and includes `stats` even
 when statistics collection is disabled. Existing QZ 1.1.1 files need no conversion.
@@ -465,7 +543,7 @@ copyright notices and third-party licenses. This extraction does not change
 the licensing terms.
 
 For a unified, bundled install with static libraries and tools enabled, each
-target directory includes `static.sha256`. It binds the public C header,
-model, static libraries, sampler and Python fitter installed together. Check it from the SDK
+target directory includes `static.sha256`. It binds both public headers,
+model, static libraries, sampler, Python fitter and both tool guides installed together. Check it from the SDK
 root. See [parallel gzip output](docs/SDK_EN.md#parallel-fastq-gzip-output)
 for independent, ordered FASTQ gzip members.
